@@ -11,6 +11,10 @@
     },
     "./dialogue": "./dialogue.ts",
     "./tool-switch": "./toolSwitch.ts",
-    "./ai": "./ai.ts"
+    "./ai": "./ai.ts",
+    "./telemetry": "./telemetry.ts"
+  },
+  "dependencies": {
+    "posthog-js": "^1.458.10"
   }
 }

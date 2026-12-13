@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { track } from "@easeupmush/shared/telemetry";
 
 export const ZONE = {
   none: 0,
@@ -151,6 +152,54 @@ type BuildingFoot = {
   facts?: BuildingFacts;
 };
 
+export type RuinHit = {
+  name: string;
+  x: number;
+  z: number;
+};
+
+export type GroundKind = "defence" | "education" | "sports" | "health" | "harbour" | "police";
+
+export type Grounds = Record<GroundKind, number>;
+
+export const EMPTY_GROUNDS: Grounds = {
+  defence: 0,
+  education: 0,
+  sports: 0,
+  health: 0,
+  harbour: 0,
+  police: 0,
+};
+
+const GROUND_ZONE: Record<GroundKind, ZoneId> = {
+  defence: ZONE.defence,
+  education: ZONE.education,
+  sports: ZONE.sports,
+  health: ZONE.health,
+  harbour: ZONE.harbour,
+  police: ZONE.police,
+};
+
+export type MilitiaSite = {
+  cx: number;
+  cz: number;
+  pts: Array<{ x: number; z: number }>;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  area: number;
+  name: string;
+};
+
+function polyArea(pts: Array<{ x: number; z: number }>): number {
+  let a = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    a += pts[j].x * pts[i].z - pts[i].x * pts[j].z;
+  }
+  return Math.abs(a) * 0.5;
+}
+
 function washRgb(rgb: [number, number, number], sat: number, lift = 0): [number, number, number] {
   const l = rgb[0] * 0.22 + rgb[1] * 0.55 + rgb[2] * 0.23;
   return [
@@ -160,13 +209,7 @@ function washRgb(rgb: [number, number, number], sat: number, lift = 0): [number,
   ];
 }
 
-function valueRamp(t: number): [number, number, number] {
-  const stops: Array<[number, number, number, number]> = [
-    [0, 18, 48, 72],
-    [0.28, 42, 128, 110],
-    [0.55, 232, 196, 64],
-    [1, 226, 74, 58],
-  ];
+function lerpRamp(t: number, stops: Array<[number, number, number, number]>): [number, number, number] {
   let a = stops[0];
   let b = stops[stops.length - 1];
   for (let i = 1; i < stops.length; i++) {
@@ -182,6 +225,35 @@ function valueRamp(t: number): [number, number, number] {
     Math.round(a[2] + (b[2] - a[2]) * u),
     Math.round(a[3] + (b[3] - a[3]) * u),
   ];
+}
+
+function valueRamp(t: number): [number, number, number] {
+  return lerpRamp(t, [
+    [0, 18, 48, 72],
+    [0.28, 42, 128, 110],
+    [0.55, 232, 196, 64],
+    [1, 226, 74, 58],
+  ]);
+}
+
+function moraleRamp(t: number): [number, number, number] {
+  return lerpRamp(t, [
+    [0, 196, 48, 52],
+    [0.32, 232, 140, 52],
+    [0.55, 232, 196, 64],
+    [0.78, 70, 196, 110],
+    [1, 46, 232, 118],
+  ]);
+}
+
+export type MoraleTone = "good" | "ok" | "warn" | "bad";
+
+export function moraleMood(score: number): { word: string; tone: MoraleTone } {
+  if (score >= 78) return { word: "Chuffed", tone: "good" };
+  if (score >= 64) return { word: "Cushty", tone: "good" };
+  if (score >= 50) return { word: "Alright", tone: "ok" };
+  if (score >= 36) return { word: "Fed up", tone: "warn" };
+  return { word: "Copping", tone: "bad" };
 }
 
 function formatHa(pounds: number): string {
@@ -240,12 +312,13 @@ function buildingFactLines(b: BuildingFoot): string[] {
   return lines;
 }
 
-type OverlayKind = "none" | "density" | "zones" | "value" | "traffic" | "crime" | "pollution" | "flood" | "imd" | "broadband" | "speeds" | "masts";
+type OverlayKind = "none" | "density" | "zones" | "defence" | "value" | "traffic" | "crime" | "pollution" | "flood" | "imd" | "broadband" | "speeds" | "masts" | "morale";
 
 const OVERLAY_KINDS: OverlayKind[] = [
   "none",
   "density",
   "zones",
+  "defence",
   "value",
   "traffic",
   "crime",
@@ -255,6 +328,7 @@ const OVERLAY_KINDS: OverlayKind[] = [
   "broadband",
   "speeds",
   "masts",
+  "morale",
 ];
 
 function isOverlayKind(value: string | undefined): value is OverlayKind {
@@ -290,7 +364,7 @@ const IMD_LABEL: Record<ImdLayer, string> = {
   health: "health",
   living: "living",
 };
-const HEAT_OVERLAY: OverlayKind[] = ["density", "value", "traffic", "crime", "pollution", "flood", "imd", "broadband", "speeds", "masts"];
+const HEAT_OVERLAY: OverlayKind[] = ["density", "value", "traffic", "crime", "pollution", "flood", "imd", "broadband", "speeds", "masts", "morale"];
 const BROADBAND_LAYERS: BroadbandLayer[] = ["gigabit", "superfast", "slow"];
 
 function ordinal(n: number): string {
@@ -352,7 +426,7 @@ export class CityBuilder {
   imdLayer: ImdLayer = "all";
   broadbandLayer: BroadbandLayer = "gigabit";
   speedsLayer: SpeedsLayer = "down";
-  brush = 1;
+  brush = 2;
   private mapScene: THREE.Object3D;
   private terrain: THREE.Mesh;
   private chunks: THREE.Mesh[];
@@ -432,10 +506,13 @@ export class CityBuilder {
   private mastDensity: Uint8Array = new Uint8Array(0);
   private mastSites: MastSite[] = [];
   private cursor: THREE.Line;
+  private cursorFill: THREE.Mesh;
   private cursorGeo: THREE.BufferGeometry;
   private outlines: THREE.LineSegments | null = null;
   private pickOutlineGeo: THREE.BufferGeometry;
   private pickOutline: THREE.Line;
+  private ruins = new THREE.Group();
+  private rubbleMat = new THREE.MeshLambertMaterial({ color: 0x5a4a3a });
   private pickRay = new THREE.Raycaster();
   private pickNdc = new THREE.Vector2();
   private pickHit = new THREE.Vector3();
@@ -469,6 +546,22 @@ export class CityBuilder {
     this.cursor.frustumCulled = false;
     this.cursor.visible = false;
     mapScene.add(this.cursor);
+    this.cursorFill = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({
+        color: 0xc8e000,
+        transparent: true,
+        opacity: 0.22,
+        depthTest: false,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.cursorFill.rotation.x = -Math.PI / 2;
+    this.cursorFill.renderOrder = 7;
+    this.cursorFill.frustumCulled = false;
+    this.cursorFill.visible = false;
+    mapScene.add(this.cursorFill);
     this.pickOutlineGeo = new THREE.BufferGeometry();
     this.pickOutline = new THREE.Line(
       this.pickOutlineGeo,
@@ -478,6 +571,148 @@ export class CityBuilder {
     this.pickOutline.frustumCulled = false;
     this.pickOutline.visible = false;
     mapScene.add(this.pickOutline);
+    this.ruins.name = "raid-ruins";
+    mapScene.add(this.ruins);
+  }
+
+  ruinNear(x: number, z: number, radius: number, limit = 1): RuinHit[] {
+    const hits: Array<{ i: number; d: number; area: number }> = [];
+    const seen = new Set<number>();
+    const x0 = Math.floor((x - radius) / this.binSize);
+    const x1 = Math.floor((x + radius) / this.binSize);
+    const z0 = Math.floor((z - radius) / this.binSize);
+    const z1 = Math.floor((z + radius) / this.binSize);
+    for (let bx = x0; bx <= x1; bx++) {
+      for (let bz = z0; bz <= z1; bz++) {
+        const list = this.bins.get(((bx + 32768) << 16) | (bz + 32768));
+        if (!list) continue;
+        for (const i of list) {
+          if (seen.has(i)) continue;
+          seen.add(i);
+          const b = this.buildings[i];
+          if (b.gone) continue;
+          const d = Math.hypot(b.cx - x, b.cz - z);
+          if (d > radius) continue;
+          const area = Math.abs(polyArea(b.pts));
+          if (area < 14 || area > 6500) continue;
+          hits.push({ i, d, area });
+        }
+      }
+    }
+    hits.sort((a, b) => a.d - b.d || a.area - b.area);
+    const out: RuinHit[] = [];
+    for (const hit of hits.slice(0, Math.max(0, limit))) {
+      const b = this.buildings[hit.i];
+      if (b.gone) continue;
+      const floor = this.floorY(b);
+      b.gone = true;
+      this.stripBuilding(b);
+      this.addRubble(b, floor);
+      const name =
+        b.facts?.name
+        || b.facts?.brand
+        || (b.facts?.building ? prettyTag(b.facts.building) : "")
+        || b.facts?.street
+        || "a building";
+      out.push({ name, x: b.cx, z: b.cz });
+    }
+    return out;
+  }
+
+  ruinKey(x: number, z: number, radius = 110): RuinHit[] {
+    const hits: Array<{ i: number; d: number; area: number }> = [];
+    const seen = new Set<number>();
+    const x0 = Math.floor((x - radius) / this.binSize);
+    const x1 = Math.floor((x + radius) / this.binSize);
+    const z0 = Math.floor((z - radius) / this.binSize);
+    const z1 = Math.floor((z + radius) / this.binSize);
+    for (let bx = x0; bx <= x1; bx++) {
+      for (let bz = z0; bz <= z1; bz++) {
+        const list = this.bins.get(((bx + 32768) << 16) | (bz + 32768));
+        if (!list) continue;
+        for (const i of list) {
+          if (seen.has(i)) continue;
+          seen.add(i);
+          const b = this.buildings[i];
+          if (b.gone) continue;
+          const d = Math.hypot(b.cx - x, b.cz - z);
+          if (d > radius) continue;
+          const area = Math.abs(polyArea(b.pts));
+          if (area < 40 || area > 14000) continue;
+          hits.push({ i, d, area });
+        }
+      }
+    }
+    hits.sort((a, b) => b.area - a.area || a.d - b.d);
+    return this.wreckIndexes(hits.slice(0, 1));
+  }
+
+  private wreckIndexes(hits: Array<{ i: number }>): RuinHit[] {
+    const out: RuinHit[] = [];
+    for (const hit of hits) {
+      const b = this.buildings[hit.i];
+      if (!b || b.gone) continue;
+      const floor = this.floorY(b);
+      b.gone = true;
+      this.stripBuilding(b);
+      this.addRubble(b, floor);
+      const name =
+        b.facts?.name
+        || b.facts?.brand
+        || (b.facts?.building ? prettyTag(b.facts.building) : "")
+        || b.facts?.street
+        || "a building";
+      out.push({ name, x: b.cx, z: b.cz });
+    }
+    return out;
+  }
+
+  private floorY(b: BuildingFoot): number {
+    let y = Infinity;
+    for (const chunk of this.chunks) {
+      const pos = chunk.geometry.attributes.position;
+      if (!pos) continue;
+      const sphere = chunk.geometry.boundingSphere;
+      if (sphere) {
+        this.pickHit.copy(sphere.center);
+        chunk.localToWorld(this.pickHit);
+        this.mapScene.worldToLocal(this.pickHit);
+        const reach = sphere.radius + 8;
+        if (
+          this.pickHit.x < b.minX - reach
+          || this.pickHit.x > b.maxX + reach
+          || this.pickHit.z < b.minZ - reach
+          || this.pickHit.z > b.maxZ + reach
+        ) {
+          continue;
+        }
+      }
+      for (let i = 0; i < pos.count; i += 9) {
+        const x = pos.getX(i);
+        const z = pos.getZ(i);
+        if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue;
+        y = Math.min(y, pos.getY(i));
+      }
+    }
+    return Number.isFinite(y) ? y + 0.4 : 0.55;
+  }
+
+  private addRubble(b: BuildingFoot, floor: number) {
+    const n = 5;
+    for (let i = 0; i < n; i++) {
+      const chunk = new THREE.Mesh(
+        new THREE.BoxGeometry(1.35 + (i % 3) * 0.7, 0.5 + (i % 2) * 0.45, 1.05 + ((i * 2) % 3) * 0.5),
+        this.rubbleMat,
+      );
+      const ox = ((i % 3) - 1) * 1.7;
+      const oz = (Math.floor(i / 2) - 1) * 1.5;
+      chunk.position.set(b.cx + ox, floor, b.cz + oz);
+      chunk.rotation.y = i * 0.85;
+      chunk.rotation.z = ((i % 2) - 0.5) * 0.18;
+      chunk.castShadow = true;
+      chunk.receiveShadow = true;
+      this.ruins.add(chunk);
+    }
   }
 
   async load() {
@@ -506,6 +741,151 @@ export class CityBuilder {
     await this.loadMasts();
     this.makeOverlay();
     this.bindHud();
+  }
+
+  peopleInRect(minX: number, minZ: number, maxX: number, maxZ: number): number {
+    if (!this.densityIndex.length || !this.densityAreas.length || this.cell <= 0) return 0;
+    const loX = Math.min(minX, maxX);
+    const hiX = Math.max(minX, maxX);
+    const loZ = Math.min(minZ, maxZ);
+    const hiZ = Math.max(minZ, maxZ);
+    const cellKm2 = (this.cell * this.cell) / 1e6;
+    const c0 = Math.max(0, Math.floor((loX - this.originX) / this.cell));
+    const c1 = Math.min(this.cols - 1, Math.floor((hiX - this.originX) / this.cell));
+    const r0 = Math.max(0, Math.floor((loZ - this.originZ) / this.cell));
+    const r1 = Math.min(this.rows - 1, Math.floor((hiZ - this.originZ) / this.cell));
+    const counts = new Map<number, number>();
+    for (let r = r0; r <= r1; r++) {
+      const z = this.originZ + (r + 0.5) * this.cell;
+      if (z < loZ || z > hiZ) continue;
+      for (let c = c0; c <= c1; c++) {
+        const x = this.originX + (c + 0.5) * this.cell;
+        if (x < loX || x > hiX) continue;
+        const idx = this.densityIndex[r * this.cols + c] ?? 0;
+        if (!idx) continue;
+        counts.set(idx, (counts.get(idx) ?? 0) + 1);
+      }
+    }
+    let people = 0;
+    for (const [idx, n] of counts) {
+      people += (this.densityAreas[idx - 1]?.density ?? 0) * n * cellKm2;
+    }
+    return Math.round(people);
+  }
+
+  moraleInRect(minX: number, minZ: number, maxX: number, maxZ: number): number {
+    if (!this.densityIndex.length || !this.densityAreas.length || this.cell <= 0) return 0;
+    const loX = Math.min(minX, maxX);
+    const hiX = Math.max(minX, maxX);
+    const loZ = Math.min(minZ, maxZ);
+    const hiZ = Math.max(minZ, maxZ);
+    const cellKm2 = (this.cell * this.cell) / 1e6;
+    const c0 = Math.max(0, Math.floor((loX - this.originX) / this.cell));
+    const c1 = Math.min(this.cols - 1, Math.floor((hiX - this.originX) / this.cell));
+    const r0 = Math.max(0, Math.floor((loZ - this.originZ) / this.cell));
+    const r1 = Math.min(this.rows - 1, Math.floor((hiZ - this.originZ) / this.cell));
+    let sum = 0;
+    let weight = 0;
+    for (let r = r0; r <= r1; r++) {
+      const z = this.originZ + (r + 0.5) * this.cell;
+      if (z < loZ || z > hiZ) continue;
+      for (let c = c0; c <= c1; c++) {
+        const x = this.originX + (c + 0.5) * this.cell;
+        if (x < loX || x > hiX) continue;
+        const i = r * this.cols + c;
+        const idx = this.densityIndex[i] ?? 0;
+        if (!idx) continue;
+        const dens = this.densityAreas[idx - 1]?.density ?? 0;
+        if (!dens) continue;
+        const mood = this.cellMorale(i);
+        if (mood === null) continue;
+        const people = dens * cellKm2;
+        sum += people * mood;
+        weight += people;
+      }
+    }
+    if (!weight) return 0;
+    return Math.round((sum / weight) * 100);
+  }
+
+  isDefenceAt(x: number, z: number): boolean {
+    const { col, row } = this.cellOf(x, z);
+    if (col < 0 || row < 0 || col >= this.cols || row >= this.rows) return false;
+    return this.grid[row * this.cols + col] === ZONE.defence;
+  }
+
+  militiaSitesInRect(minX: number, minZ: number, maxX: number, maxZ: number): MilitiaSite[] {
+    const loX = Math.min(minX, maxX);
+    const hiX = Math.max(minX, maxX);
+    const loZ = Math.min(minZ, maxZ);
+    const hiZ = Math.max(minZ, maxZ);
+    const out: MilitiaSite[] = [];
+    for (const b of this.buildings) {
+      if (b.gone) continue;
+      if (b.cx < loX || b.cx > hiX || b.cz < loZ || b.cz > hiZ) continue;
+      if (b.kind !== ZONE.defence && !this.isDefenceAt(b.cx, b.cz)) continue;
+      const area = polyArea(b.pts);
+      out.push({
+        cx: b.cx,
+        cz: b.cz,
+        pts: b.pts,
+        minX: b.minX,
+        maxX: b.maxX,
+        minZ: b.minZ,
+        maxZ: b.maxZ,
+        area,
+        name: b.facts?.name ?? "",
+      });
+    }
+    return out;
+  }
+
+  groundsInRect(minX: number, minZ: number, maxX: number, maxZ: number): Grounds {
+    const loX = Math.min(minX, maxX);
+    const hiX = Math.max(minX, maxX);
+    const loZ = Math.min(minZ, maxZ);
+    const hiZ = Math.max(minZ, maxZ);
+    const g: Grounds = { ...EMPTY_GROUNDS };
+    for (const b of this.buildings) {
+      if (b.gone) continue;
+      if (b.cx < loX || b.cx > hiX || b.cz < loZ || b.cz > hiZ) continue;
+      for (const kind of this.groundKinds(b)) g[kind] += 1;
+    }
+    for (const kind of Object.keys(GROUND_ZONE) as GroundKind[]) {
+      if (g[kind] > 0) continue;
+      const cells = this.countZoneCells(GROUND_ZONE[kind], loX, loZ, hiX, hiZ);
+      if (cells > 0) g[kind] = Math.max(1, Math.round(cells / 10));
+    }
+    return g;
+  }
+
+  walkMilitiaGround(
+    minX: number,
+    minZ: number,
+    maxX: number,
+    maxZ: number,
+    fn: (x: number, z: number, occupied: boolean) => void,
+  ) {
+    if (this.cell <= 0) return;
+    const loX = Math.min(minX, maxX);
+    const hiX = Math.max(minX, maxX);
+    const loZ = Math.min(minZ, maxZ);
+    const hiZ = Math.max(minZ, maxZ);
+    const c0 = Math.max(0, Math.floor((loX - this.originX) / this.cell));
+    const c1 = Math.min(this.cols - 1, Math.floor((hiX - this.originX) / this.cell));
+    const r0 = Math.max(0, Math.floor((loZ - this.originZ) / this.cell));
+    const r1 = Math.min(this.rows - 1, Math.floor((hiZ - this.originZ) / this.cell));
+    for (let r = r0; r <= r1; r++) {
+      const z = this.originZ + (r + 0.5) * this.cell;
+      if (z < loZ || z > hiZ) continue;
+      for (let c = c0; c <= c1; c++) {
+        const x = this.originX + (c + 0.5) * this.cell;
+        if (x < loX || x > hiX) continue;
+        const i = r * this.cols + c;
+        if (this.grid[i] !== ZONE.defence) continue;
+        fn(x, z, this.occupy[i] === 1);
+      }
+    }
   }
 
   private async loadLandValue() {
@@ -714,6 +1094,7 @@ export class CityBuilder {
     this.active = on;
     document.body.classList.toggle("is-planning", on);
     this.cursor.visible = on;
+    this.cursorFill.visible = false;
     if (!on) this.painting = false;
     this.refreshOverlay();
     this.syncHud();
@@ -728,7 +1109,26 @@ export class CityBuilder {
     this.onChange?.();
   }
 
+  beginDefenceGround() {
+    this.overlay = "defence";
+    this.tool = "query";
+    this.refreshOverlay();
+    this.syncHud();
+    this.onChange?.();
+  }
+
+  setDefenceTool(tool: BuilderTool) {
+    this.tool = tool;
+    this.overlay = "defence";
+    this.refreshOverlay();
+    this.syncHud();
+    this.onChange?.();
+  }
+
   setOverlay(overlay: OverlayKind) {
+    if (overlay !== this.overlay) {
+      track("overlay_toggled", { overlay });
+    }
     this.overlay = overlay;
     this.tool = "query";
     this.refreshOverlay();
@@ -805,8 +1205,9 @@ export class CityBuilder {
     const hit = this.hitLocal(e);
     if (!hit) {
       this.cursor.visible = false;
+      this.cursorFill.visible = false;
       this.pickOutline.visible = false;
-      if (this.infoEl && phase === "hover") this.infoEl.textContent = "Off the island";
+      if (phase === "hover") this.writeInfo("Off the island");
       return;
     }
     this.drawCursor(hit.x, hit.z);
@@ -818,6 +1219,7 @@ export class CityBuilder {
     } else if (phase === "move" && this.painting) {
       this.apply(hit.x, hit.z);
     } else if (phase === "up") {
+      if (this.painting) this.onChange?.();
       this.painting = false;
     }
   }
@@ -1112,6 +1514,14 @@ export class CityBuilder {
       this.writeHeatPix(pix, i, this.mastDensity[i] ?? 0);
       return;
     }
+    if (this.overlay === "morale") {
+      this.writeMoralePix(pix, i);
+      return;
+    }
+    if (this.overlay === "defence") {
+      this.writeDefencePix(pix, i, zone);
+      return;
+    }
     if (zone === ZONE.none) {
       pix[o] = 0;
       pix[o + 1] = 0;
@@ -1162,6 +1572,58 @@ export class CityBuilder {
 
   private writeImdPix(pix: Uint8Array, i: number) {
     this.writeHeatPix(pix, i, this.imdLayers[this.imdLayer][i] ?? 0);
+  }
+
+  private cellMorale(i: number): number | null {
+    if (!(this.densityIndex[i] ?? 0)) return null;
+    const crime = (this.crimeLayers.all[i] ?? 0) / 255;
+    const imd = (this.imdLayers.all[i] ?? 0) / 255;
+    const no2 = (this.pollutionNo2[i] ?? 0) / 255;
+    const pm = (this.pollutionPm25[i] ?? 0) / 255;
+    const noise = (this.pollutionNoise[i] ?? 0) / 255;
+    const flood = Math.max(this.floodSea[i] ?? 0, this.floodSurface[i] ?? 0) / 255;
+    const zone = this.grid[i] as ZoneId;
+    let lift = 0;
+    if (zone === ZONE.park || zone === ZONE.nature) lift += 0.1;
+    else if (zone === ZONE.sports || zone === ZONE.cultural) lift += 0.05;
+    else if (zone === ZONE.health || zone === ZONE.education) lift += 0.04;
+    else if (zone === ZONE.industrial || zone === ZONE.utilities) lift -= 0.04;
+    const air = Math.max(no2, pm);
+    const strain = 0.32 * crime + 0.28 * imd + 0.16 * air + 0.1 * noise + 0.14 * flood;
+    return Math.min(0.96, Math.max(0.04, 0.86 - 0.5 * strain + lift));
+  }
+
+  private writeDefencePix(pix: Uint8Array, i: number, zone: ZoneId) {
+    const o = i * 4;
+    if (zone !== ZONE.defence) {
+      pix[o] = 0;
+      pix[o + 1] = 0;
+      pix[o + 2] = 0;
+      pix[o + 3] = 0;
+      return;
+    }
+    const rgb = ZONE_META[ZONE.defence].rgb;
+    pix[o] = Math.round(rgb[0] * 255);
+    pix[o + 1] = Math.round(rgb[1] * 255);
+    pix[o + 2] = Math.round(rgb[2] * 255);
+    pix[o + 3] = 220;
+  }
+
+  private writeMoralePix(pix: Uint8Array, i: number) {
+    const o = i * 4;
+    const mood = this.cellMorale(i);
+    if (mood === null) {
+      pix[o] = 0;
+      pix[o + 1] = 0;
+      pix[o + 2] = 0;
+      pix[o + 3] = 0;
+      return;
+    }
+    const rgb = moraleRamp(mood);
+    pix[o] = rgb[0];
+    pix[o + 1] = rgb[1];
+    pix[o + 2] = rgb[2];
+    pix[o + 3] = 230;
   }
 
   private writeHeatPix(pix: Uint8Array, i: number, heat: number) {
@@ -1300,6 +1762,76 @@ export class CityBuilder {
     return this.buildingAt(this.localHit.x, this.localHit.z);
   }
 
+  private groundKinds(b: BuildingFoot): GroundKind[] {
+    const out: GroundKind[] = [];
+    const f = b.facts;
+    const amenity = f?.amenity ?? "";
+    const leisure = f?.leisure ?? "";
+    const healthcare = f?.healthcare ?? "";
+    const name = f?.name ?? "";
+    if (b.kind === ZONE.defence || this.isDefenceAt(b.cx, b.cz)) out.push("defence");
+    if (
+      b.kind === ZONE.education ||
+      amenity === "school" ||
+      amenity === "college" ||
+      amenity === "university" ||
+      amenity === "library" ||
+      amenity === "kindergarten"
+    ) {
+      out.push("education");
+    }
+    if (
+      b.kind === ZONE.sports ||
+      leisure === "pitch" ||
+      leisure === "sports_centre" ||
+      leisure === "stadium" ||
+      leisure === "track" ||
+      leisure === "recreation_ground" ||
+      leisure === "fitness_centre"
+    ) {
+      out.push("sports");
+    }
+    if (
+      b.kind === ZONE.health ||
+      amenity === "hospital" ||
+      amenity === "clinic" ||
+      amenity === "doctors" ||
+      amenity === "dentist" ||
+      Boolean(healthcare)
+    ) {
+      out.push("health");
+    }
+    if (
+      b.kind === ZONE.harbour ||
+      amenity === "ferry_terminal" ||
+      amenity === "boat_storage" ||
+      /dockyard|naval base|harbour|pontoon/i.test(name)
+    ) {
+      out.push("harbour");
+    }
+    if (b.kind === ZONE.police || amenity === "police") out.push("police");
+    return out;
+  }
+
+  private countZoneCells(kind: ZoneId, loX: number, loZ: number, hiX: number, hiZ: number) {
+    if (this.cell <= 0) return 0;
+    const c0 = Math.max(0, Math.floor((loX - this.originX) / this.cell));
+    const c1 = Math.min(this.cols - 1, Math.floor((hiX - this.originX) / this.cell));
+    const r0 = Math.max(0, Math.floor((loZ - this.originZ) / this.cell));
+    const r1 = Math.min(this.rows - 1, Math.floor((hiZ - this.originZ) / this.cell));
+    let n = 0;
+    for (let r = r0; r <= r1; r++) {
+      const z = this.originZ + (r + 0.5) * this.cell;
+      if (z < loZ || z > hiZ) continue;
+      for (let c = c0; c <= c1; c++) {
+        const x = this.originX + (c + 0.5) * this.cell;
+        if (x < loX || x > hiX) continue;
+        if (this.grid[r * this.cols + c] === kind) n += 1;
+      }
+    }
+    return n;
+  }
+
   private cellOf(x: number, z: number) {
     const col = Math.floor((x - this.originX) / this.cell);
     const row = Math.floor((z - this.originZ) / this.cell);
@@ -1320,8 +1852,15 @@ export class CityBuilder {
     this.describe(x, z);
   }
 
+  private brushCells(): number {
+    const h = Math.max(this.cell, this.camera.position.y);
+    if (h < 220) return this.brush;
+    const metres = h * 0.028 * (this.brush / 2);
+    return Math.max(this.brush, Math.min(48, Math.round(metres / Math.max(1, this.cell))));
+  }
+
   private paintAt(col: number, row: number, zone: ZoneId) {
-    const r = this.brush - 1;
+    const r = this.brushCells() - 1;
     let dirty = false;
     for (let dr = -r; dr <= r; dr++) {
       for (let dc = -r; dc <= r; dc++) {
@@ -1340,7 +1879,8 @@ export class CityBuilder {
   }
 
   private demolishAt(x: number, z: number) {
-    const radius = this.brush <= 1 ? this.cell * 0.35 : this.brush * this.cell * 0.55;
+    const cells = this.brushCells();
+    const radius = cells <= 1 ? this.cell * 0.35 : cells * this.cell * 0.55;
     const hits: number[] = [];
     const seen = new Set<number>();
     const x0 = Math.floor((x - radius) / this.binSize);
@@ -1362,11 +1902,11 @@ export class CityBuilder {
             hits.push(i);
             continue;
           }
-          if (this.brush > 1 && Math.hypot(b.cx - x, b.cz - z) <= radius) hits.push(i);
+          if (cells > 1 && Math.hypot(b.cx - x, b.cz - z) <= radius) hits.push(i);
         }
       }
     }
-    const list = this.brush <= 1 && direct >= 0 ? [direct] : hits;
+    const list = cells <= 1 && direct >= 0 ? [direct] : hits;
     if (list.length === 0) return;
     for (const i of list) {
       const b = this.buildings[i];
@@ -1454,7 +1994,7 @@ export class CityBuilder {
 
   private drawCursor(x: number, z: number) {
     const { col, row } = this.cellOf(x, z);
-    const r = this.brush - 1;
+    const r = this.brushCells() - 1;
     const x0 = this.originX + (col - r) * this.cell;
     const z0 = this.originZ + (row - r) * this.cell;
     const x1 = this.originX + (col + r + 1) * this.cell;
@@ -1465,22 +2005,32 @@ export class CityBuilder {
       new THREE.Float32BufferAttribute([x0, y, z0, x1, y, z0, x1, y, z1, x0, y, z1, x0, y, z0], 3),
     );
     this.cursor.visible = true;
-    const mat = this.cursor.material as THREE.LineBasicMaterial;
     const focus = this.focusZone();
-    mat.color.setHex(
-      this.tool === "demolish" ? 0xe24a3a
+    const hex =
+      this.tool === "demolish" || this.tool === "dezone" ? 0xe24a3a
+      : this.overlay === "defence" || this.tool === "defence" ? ZONE_META[ZONE.defence].color
       : HEAT_OVERLAY.includes(this.overlay) ? 0xf0a23a
       : focus !== null ? ZONE_META[focus].color
-      : 0xf0a23a,
-    );
+      : 0xf0a23a;
+    (this.cursor.material as THREE.LineBasicMaterial).color.setHex(hex);
+    this.cursorFill.position.set((x0 + x1) * 0.5, 1.15, (z0 + z1) * 0.5);
+    this.cursorFill.scale.set(Math.max(1, x1 - x0), Math.max(1, z1 - z0), 1);
+    this.cursorFill.visible = true;
+    (this.cursorFill.material as THREE.MeshBasicMaterial).color.setHex(hex);
+  }
+
+  private writeInfo(text: string) {
+    for (const id of ["planner-info", "defence-ground-info"]) {
+      const node = document.getElementById(id);
+      if (node) node.textContent = text;
+    }
   }
 
   private describe(x: number, z: number) {
-    if (!this.infoEl) return;
     const { col, row } = this.cellOf(x, z);
     if (col < 0 || row < 0 || col >= this.cols || row >= this.rows) {
       this.pickOutline.visible = false;
-      this.infoEl.textContent = "Off the map";
+      this.writeInfo("Off the map");
       return;
     }
     const i = row * this.cols + col;
@@ -1499,6 +2049,8 @@ export class CityBuilder {
     else if (this.overlay === "broadband") overlay = this.broadbandAt(i) ?? "No coverage data";
     else if (this.overlay === "speeds") overlay = this.speedsAt(i) ?? "No speed reading";
     else if (this.overlay === "masts") overlay = this.mastAt(x, z, i) ?? "No radio site nearby";
+    else if (this.overlay === "morale") overlay = this.moraleAt(i) ?? "Nobody here";
+    else if (this.overlay === "defence") overlay = zone === ZONE.defence ? (building?.facts?.name ? `${building.facts.name} · Militia` : "Militia ground") : "Not militia ground";
     else {
       const bits = [ZONE_META[zone].name];
       if (building && !building.gone && !building.facts) bits.push("building");
@@ -1507,7 +2059,7 @@ export class CityBuilder {
       overlay = bits.join(" · ");
     }
     if (overlay) lines.push(overlay);
-    this.infoEl.textContent = lines.filter(Boolean).join("\n") || "Off the map";
+    this.writeInfo(lines.filter(Boolean).join("\n") || "Off the map");
   }
 
   private trafficAt(x: number, z: number, i: number): string | null {
@@ -1616,6 +2168,18 @@ export class CityBuilder {
     return bits.length ? bits.join(" · ") : null;
   }
 
+  private moraleAt(i: number): string | null {
+    const mood = this.cellMorale(i);
+    if (mood === null) return null;
+    const score = Math.round(mood * 100);
+    const { word } = moraleMood(score);
+    const idx = this.densityIndex[i] ?? 0;
+    const name = idx ? this.densityAreas[idx - 1]?.name : "";
+    const bits = [word, String(score)];
+    if (name) bits.unshift(name);
+    return bits.join(" · ");
+  }
+
   private densityAt(i: number): string | null {
     const idx = this.densityIndex[i] ?? 0;
     if (idx) {
@@ -1721,9 +2285,7 @@ export class CityBuilder {
   }
 
   private bindHud() {
-    const bar = document.getElementById("planner");
-    if (!bar) return;
-    bar.addEventListener("click", (e) => {
+    const onClick = (e: MouseEvent) => {
       const btn = (e.target as HTMLElement | null)?.closest("[data-tool], [data-brush], [data-view], [data-crime], [data-pollution], [data-flood], [data-imd], [data-broadband], [data-speeds]") as HTMLElement | null;
       if (!btn) return;
       if (isOverlayKind(btn.dataset.view)) {
@@ -1737,32 +2299,46 @@ export class CityBuilder {
       if (btn.dataset.speeds) this.setSpeedsLayer(btn.dataset.speeds as SpeedsLayer);
       if (btn.dataset.tool) this.setTool(btn.dataset.tool as BuilderTool);
       if (btn.dataset.brush) this.setBrush(Number(btn.dataset.brush));
+    };
+    document.getElementById("planner")?.addEventListener("click", onClick);
+    document.getElementById("people-pane")?.addEventListener("click", onClick);
+    document.getElementById("defence-ground")?.addEventListener("click", (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest("[data-tool], [data-brush]") as HTMLElement | null;
+      if (!btn) return;
+      if (btn.dataset.tool) this.setDefenceTool(btn.dataset.tool as BuilderTool);
+      if (btn.dataset.brush) this.setBrush(Number(btn.dataset.brush));
     });
     this.syncHud();
   }
 
   private syncHud() {
     const bar = document.getElementById("planner");
+    const people = document.getElementById("people-pane");
+    for (const pane of [bar, people]) {
+      if (!pane) continue;
+      for (const btn of pane.querySelectorAll<HTMLButtonElement>("[data-view]")) {
+        btn.classList.toggle("is-on", btn.dataset.view === this.overlay);
+      }
+    }
     if (bar) {
       for (const btn of bar.querySelectorAll<HTMLButtonElement>("[data-tool]")) {
         btn.classList.toggle("is-on", this.overlay === "zones" && btn.dataset.tool === this.tool);
-      }
-      for (const btn of bar.querySelectorAll<HTMLButtonElement>("[data-view]")) {
-        btn.classList.toggle("is-on", btn.dataset.view === this.overlay);
       }
       for (const btn of bar.querySelectorAll<HTMLButtonElement>("[data-brush]")) {
         btn.classList.toggle("is-on", Number(btn.dataset.brush) === this.brush);
       }
       const legend = document.getElementById("value-legend");
-      const host = bar.querySelector(`[data-view="${this.overlay}"]`)?.closest(".planner__layer");
+      const host = document.querySelector(`[data-view="${this.overlay}"]`)?.closest(".planner__layer");
       if (legend) {
         legend.hidden = !HEAT_OVERLAY.includes(this.overlay);
+        legend.classList.toggle("is-morale", this.overlay === "morale");
         if (host && !legend.hidden) host.append(legend);
         const lo = legend.querySelector("[data-legend-lo]");
         const hi = legend.querySelector("[data-legend-hi]");
         if (lo) {
           lo.textContent =
-            this.overlay === "traffic" || this.overlay === "crime" || (this.overlay === "pollution" && this.pollutionLayer === "noise") ? "Quiet"
+            this.overlay === "morale" ? "Copping"
+            : this.overlay === "traffic" || this.overlay === "crime" || (this.overlay === "pollution" && this.pollutionLayer === "noise") ? "Quiet"
             : this.overlay === "pollution" ? "Clean"
             :             this.overlay === "flood" ? "Dry"
             : this.overlay === "density" ? "Sparse"
@@ -1775,7 +2351,8 @@ export class CityBuilder {
         }
         if (hi) {
           hi.textContent =
-            this.overlay === "traffic" ? "Busy"
+            this.overlay === "morale" ? "Chuffed"
+            : this.overlay === "traffic" ? "Busy"
             : this.overlay === "crime" ? "Hot"
             : this.overlay === "pollution" && this.pollutionLayer === "noise" ? "Loud"
             : this.overlay === "pollution" ? "Dirty"
@@ -1834,19 +2411,34 @@ export class CityBuilder {
       }
       if (host && this.infoEl) host.append(this.infoEl);
     }
-    if (this.infoEl && this.tool === "query") {
-      if (this.overlay === "value") this.infoEl.textContent = "Hover a plot for £/ha";
-      else if (this.overlay === "traffic") this.infoEl.textContent = "Hover a road for traffic";
-      else if (this.overlay === "crime") this.infoEl.textContent = this.crimeMonths ? `Hover a street · ${this.crimeMonths}` : "Hover a street for crime";
-      else if (this.overlay === "pollution") this.infoEl.textContent = this.pollutionLayer === "noise" ? "Hover for dB Lden" : "Hover for µg/m³";
-      else if (this.overlay === "flood") this.infoEl.textContent = "Hover for flood likelihood";
-      else if (this.overlay === "density") this.infoEl.textContent = "Hover an area for people per km²";
-      else if (this.overlay === "imd") this.infoEl.textContent = "Hover an area for IMD 2025";
-      else if (this.overlay === "broadband") this.infoEl.textContent = "Hover for Ofcom coverage";
-      else if (this.overlay === "speeds") this.infoEl.textContent = "Hover for median speed (2023)";
-      else if (this.overlay === "masts") this.infoEl.textContent = "Hover for radio sites";
-      else if (this.overlay === "zones") this.infoEl.textContent = "Hover a plot for land use";
-      else this.infoEl.textContent = "No overlay on the map";
+    const ground = document.getElementById("defence-ground");
+    if (ground) {
+      for (const btn of ground.querySelectorAll<HTMLButtonElement>("[data-tool]")) {
+        btn.classList.toggle("is-on", btn.dataset.tool === this.tool);
+      }
+      for (const btn of ground.querySelectorAll<HTMLButtonElement>("[data-brush]")) {
+        btn.classList.toggle("is-on", Number(btn.dataset.brush) === this.brush);
+      }
+    }
+    if (this.tool === "query") {
+      if (this.overlay === "value") this.writeInfo("Hover a plot for £/ha");
+      else if (this.overlay === "traffic") this.writeInfo("Hover a road for traffic");
+      else if (this.overlay === "crime") this.writeInfo(this.crimeMonths ? `Hover a street · ${this.crimeMonths}` : "Hover a street for crime");
+      else if (this.overlay === "pollution") this.writeInfo(this.pollutionLayer === "noise" ? "Hover for dB Lden" : "Hover for µg/m³");
+      else if (this.overlay === "flood") this.writeInfo("Hover for flood likelihood");
+      else if (this.overlay === "density") this.writeInfo("Hover an area for people per km²");
+      else if (this.overlay === "imd") this.writeInfo("Hover for IMD 2025");
+      else if (this.overlay === "broadband") this.writeInfo("Hover for Ofcom coverage");
+      else if (this.overlay === "speeds") this.writeInfo("Hover for median speed (2023)");
+      else if (this.overlay === "masts") this.writeInfo("Hover for radio sites");
+      else if (this.overlay === "morale") this.writeInfo("Hover a street for how chuffed they are");
+      else if (this.overlay === "defence") this.writeInfo("Hover militia ground");
+      else if (this.overlay === "zones") this.writeInfo("Hover a plot for land use");
+      else this.writeInfo("No overlay on the map");
+    } else if (this.overlay === "defence" && this.tool === "defence") {
+      this.writeInfo("Paint militia land. Brush follows the zoom.");
+    } else if (this.overlay === "defence" && this.tool === "dezone") {
+      this.writeInfo("Lift militia land off the map.");
     }
     const knock = document.getElementById("demolish-toggle");
     if (knock) {

@@ -27,6 +27,7 @@ type TerrainManifest = { hash?: string; size?: number; parts?: TerrainPart[] };
 interface Env {
   SCORES: KVNamespace;
   MAPS: R2Bucket;
+  POSTHOG_KEY?: string;
   AI: {
     run(
       model: string,
@@ -52,18 +53,98 @@ interface ScoreEntry {
 export default {
   async fetch(request: Request, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === TERRAIN_PATH) {
-      return handleTerrain(request, env);
+    if (url.pathname === "/ingest" || url.pathname.startsWith("/ingest/")) {
+      return handlePosthogProxy(request, url);
     }
-    if (url.pathname === "/api/backflip-bill/scores") {
-      return handleScores(request, env);
+    try {
+      if (url.pathname === TERRAIN_PATH) {
+        return await handleTerrain(request, env);
+      }
+      if (url.pathname === "/api/backflip-bill/scores") {
+        return await handleScores(request, env);
+      }
+      if (url.pathname === "/api/pompey-jim/chat") {
+        return await handleJimChat(request, env, ctx);
+      }
+      return new Response("Not found", { status: 404 });
+    } catch (err) {
+      ctx.waitUntil(reportWorkerError(env, url.pathname, err));
+      return json({ error: "Internal error" }, 500);
     }
-    if (url.pathname === "/api/pompey-jim/chat") {
-      return handleJimChat(request, env, ctx);
-    }
-    return new Response("Not found", { status: 404 });
   },
 };
+
+const POSTHOG_ASSETS_HOST = "https://eu-assets.i.posthog.com";
+const POSTHOG_API_HOST = "https://eu.i.posthog.com";
+
+async function handlePosthogProxy(request: Request, url: URL): Promise<Response> {
+  const subPath = url.pathname.replace(/^\/ingest/, "") || "/";
+  const isAsset = subPath === "/static" || subPath.startsWith("/static/");
+  const upstream = new URL(subPath + url.search, isAsset ? POSTHOG_ASSETS_HOST : POSTHOG_API_HOST);
+
+  const headers = new Headers(request.headers);
+  headers.delete("host");
+  headers.delete("cookie");
+  headers.delete("authorization");
+
+  const init: RequestInit = {
+    method: request.method,
+    headers,
+    redirect: "follow",
+  };
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    init.body = request.body;
+  }
+
+  const res = await fetch(upstream.toString(), init);
+  const outHeaders = new Headers(res.headers);
+  outHeaders.delete("set-cookie");
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers: outHeaders,
+  });
+}
+
+async function reportWorkerError(env: Env, pathname: string, err: unknown): Promise<void> {
+  const token = env.POSTHOG_KEY?.trim();
+  if (!token) return;
+  const error = err instanceof Error ? err : new Error(String(err));
+  try {
+    await fetch(`${POSTHOG_API_HOST}/i/v0/e/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        api_key: token,
+        event: "$exception",
+        distinct_id: "cloudflare-worker",
+        properties: {
+          $exception_list: [
+            {
+              type: error.name || "WorkerError",
+              value: error.message || "Unknown worker error",
+              stacktrace: error.stack
+                ? {
+                    type: "raw",
+                    frames: error.stack.split("\n").slice(0, 12).map((line) => ({
+                      platform: "javascript",
+                      filename: pathname,
+                      function: line.trim(),
+                    })),
+                  }
+                : undefined,
+            },
+          ],
+          $process_person_profile: false,
+          app: "worker",
+          path: pathname,
+        },
+      }),
+    });
+  } catch {
+    /* never throw inside error reporter */
+  }
+}
 
 async function handleTerrain(request: Request, env: Env): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") {

@@ -1,12 +1,14 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
+import { telemetryVitePlugin } from "../../scripts/telemetry-vite.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const base = process.env.GAME_BASE ?? "./";
 
 export default defineConfig({
   base,
+  plugins: [telemetryVitePlugin()],
   resolve: {
     alias: {
       "@easeupmush/shared/dialogue": resolve(root, "../../shared/dialogue.ts"),

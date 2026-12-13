@@ -118,6 +118,48 @@
           </dl>
         </section>
 
+        <section class="about__section" id="privacy">
+          <h2>Privacy &amp; telemetry</h2>
+          <p>
+            Ease Up Mush uses <strong>PostHog EU</strong> (hosted in the EU) to
+            catch JavaScript crashes, broken asset loads, and basic game
+            milestones (e.g. starting a game or toggling a SimPompey overlay) so
+            we can fix bugs.
+          </p>
+          <ul>
+            <li>
+              <strong>Cookieless by default:</strong> Until you accept, no
+              analytics cookies or session recordings are stored — only
+              cookieless crash reports and daily-salted counts.
+            </li>
+            <li>
+              <strong>Optional session replay:</strong> If you click
+              <em>Accept replay</em>, PostHog stores a browser cookie/ID and
+              records page/canvas snapshots so we can replay what caused a bug.
+              Inputs are masked and we never sell data or run ads.
+            </li>
+            <li>
+              <strong>Game storage:</strong> <em>Pompey Jim</em> saves a small
+              caller-card cookie/local ID in your browser so he remembers your
+              chat, and <em>Backflip Bill</em> stores any nickname &amp; score
+              you submit to the public leaderboard. We do not log your Pompey Jim
+              chat messages into analytics.
+            </li>
+          </ul>
+          <p id="privacy-consent-status" class="about__privacy-status"></p>
+          <div class="about__privacy-controls">
+            <button type="button" class="btn btn--primary" id="privacy-accept">
+              Accept replay
+            </button>
+            <button type="button" class="btn btn--ghost" id="privacy-decline">
+              Cookieless only
+            </button>
+            <button type="button" class="btn btn--ghost" id="privacy-reset" hidden>
+              Reset choice
+            </button>
+          </div>
+        </section>
+
         <section class="about__section">
           <h2>Support us</h2>
           <p>

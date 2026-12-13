@@ -1,4 +1,5 @@
 import { PALETTES, parseColours, type AlterMode, type PromptOptions } from './prompts'
+import { bindSkeleton } from './skeleton'
 import type { ModelPart, ModelSpec, PartShape } from './spec'
 
 function mulberry32(seed: number): () => number {
@@ -32,6 +33,8 @@ function part(
     parent: extras?.parent,
     roughness: extras?.roughness ?? 0.72,
     metalness: extras?.metalness ?? 0.04,
+    role: extras?.role,
+    anchor: extras?.anchor,
   }
 }
 
@@ -85,9 +88,10 @@ function dressFromDescription(parts: ModelPart[], description: string, accent: s
         'coat',
         'Waistcoat',
         'box',
-        [body.position[0], body.position[1] + 0.04, body.position[2] + body.scale[2] * 0.22],
+        [0, 0.04, body.scale[2] * 0.22],
         [body.scale[0] * 0.92, body.scale[1] * 0.62, body.scale[2] * 0.42],
         accent,
+        { parent: body.id },
       ),
     )
   }
@@ -97,9 +101,10 @@ function dressFromDescription(parts: ModelPart[], description: string, accent: s
         'hat',
         'Hat',
         'cylinder',
-        [head.position[0], head.position[1] + head.scale[1] * 0.55, head.position[2]],
+        [0, head.scale[1] * 0.55, 0],
         [head.scale[0] * 0.72, 0.12, head.scale[2] * 0.72],
         accent,
+        { parent: head.id },
       ),
     )
   }
@@ -109,10 +114,10 @@ function dressFromDescription(parts: ModelPart[], description: string, accent: s
         'bow',
         'Bow tie',
         'torus',
-        [0, body.position[1] + body.scale[1] * 0.38, body.position[2] + body.scale[2] * 0.48],
+        [0, body.scale[1] * 0.38, body.scale[2] * 0.48],
         [0.12, 0.08, 0.12],
         accent,
-        { rotation: [Math.PI / 2, 0, 0] },
+        { rotation: [Math.PI / 2, 0, 0], parent: body.id },
       ),
     )
   }
@@ -121,6 +126,10 @@ function dressFromDescription(parts: ModelPart[], description: string, accent: s
 
 export function looksLikeCat(text: string): boolean {
   return /\b(cats?|kitten|tabby|tomcat|mogg(?:y|ies)?|calico|siamese|moggy)\b/i.test(text)
+}
+
+export function looksLikePerson(text: string): boolean {
+  return /\b(man|bloke|guy|lad|person|human|adult|gentleman|chap|fella|woman|lady|girl|boy)\b/i.test(text)
 }
 
 export function looksLikeSpinnaker(text: string): boolean {
@@ -634,7 +643,294 @@ function finish(spec: ModelSpec, opts: PromptOptions): ModelSpec {
     )
   }
   if (opts.style === 'voxel') parts = voxelize(parts)
-  return { ...spec, style: opts.style, kind: opts.kind, density: opts.density, parts }
+  return bindSkeleton({ ...spec, style: opts.style, kind: opts.kind, density: opts.density, parts })
+}
+
+function personFace(headSize: number, skin: string, hair: string): ModelPart[] {
+  const z = headSize * 0.42
+  const mouthY = -headSize * 0.25
+  const faceZ = headSize * 0.46
+  const sclera = '#f2eee6'
+  const iris = '#1a1814'
+  const lip = '#b85a60'
+  const cavity = '#2a0c10'
+  const throat = '#140608'
+  const teeth = '#f4efe6'
+  const tongue = '#c45d64'
+  return [
+    part('eye-l', 'Eye', 'sphere', [-0.052, 0.03, z], [0.04, 0.044, 0.026], sclera, { parent: 'head' }),
+    part('eye-r', 'Eye', 'sphere', [0.052, 0.03, z], [0.04, 0.044, 0.026], sclera, { parent: 'head' }),
+    part('pupil-l', 'Pupil', 'sphere', [0, 0, 0.012], [0.018, 0.02, 0.012], iris, { parent: 'eye-l' }),
+    part('pupil-r', 'Pupil', 'sphere', [0, 0, 0.012], [0.018, 0.02, 0.012], iris, { parent: 'eye-r' }),
+    part('lid-l', 'Eyelid', 'sphere', [0, 0.018, 0.003], [0.042, 0.018, 0.028], skin, { parent: 'eye-l' }),
+    part('lid-r', 'Eyelid', 'sphere', [0, 0.018, 0.003], [0.042, 0.018, 0.028], skin, { parent: 'eye-r' }),
+    part('brow-l', 'Brow', 'capsule', [-0.052, 0.088, z - 0.008], [0.05, 0.012, 0.016], hair, {
+      parent: 'head',
+      rotation: [0.12, 0, 0.16],
+    }),
+    part('brow-r', 'Brow', 'capsule', [0.052, 0.088, z - 0.008], [0.05, 0.012, 0.016], hair, {
+      parent: 'head',
+      rotation: [0.12, 0, -0.16],
+    }),
+    part('nose', 'Nose', 'sphere', [0, -0.01, headSize * 0.48], [0.035, 0.04, 0.045], skin, { parent: 'head' }),
+    part('mouth-cavity', 'Mouth cavity', 'sphere', [0, mouthY, faceZ - 0.032], [0.074, 0.022, 0.042], cavity, {
+      parent: 'head',
+    }),
+    part('throat', 'Throat', 'sphere', [0, mouthY - 0.004, faceZ - 0.058], [0.044, 0.026, 0.034], throat, {
+      parent: 'head',
+    }),
+    part('teeth-upper', 'Upper teeth', 'capsule', [0, mouthY + 0.002, faceZ - 0.012], [0.05, 0.011, 0.01], teeth, {
+      parent: 'head',
+    }),
+    part('lip-upper', 'Upper lip', 'capsule', [0, mouthY + 0.011, faceZ + 0.004], [0.082, 0.014, 0.018], lip, {
+      parent: 'head',
+    }),
+    part('jaw', 'Jaw', 'capsule', [0, mouthY + 0.002, 0.012], [headSize * 0.66, 0.072, headSize * 0.46], skin, {
+      parent: 'head',
+      anchor: 'y-',
+    }),
+    part('teeth-lower', 'Lower teeth', 'capsule', [0, -0.005, faceZ - 0.028], [0.044, 0.008, 0.01], teeth, {
+      parent: 'jaw',
+    }),
+    part('tongue', 'Tongue', 'capsule', [0, -0.012, faceZ - 0.042], [0.04, 0.014, 0.032], tongue, {
+      parent: 'jaw',
+    }),
+    part('mouth', 'Lower lip', 'capsule', [0, -0.006, faceZ - 0.008], [0.08, 0.014, 0.018], lip, { parent: 'jaw' }),
+  ]
+}
+
+function personHands(side: 'l' | 'r', lowerArm: number, skin: string): ModelPart[] {
+  const inner = side === 'l' ? 1 : -1
+  const palmW = 0.082
+  const palmH = 0.09
+  const palmD = 0.036
+  const fingerR = 0.014
+  const fingerLen = [0.06, 0.064, 0.055, 0.048]
+  return [
+    part(`wrist-${side}`, 'Wrist', 'capsule', [0, -lowerArm, 0], [0.068, 0.052, 0.068], skin, {
+      parent: `lowerArm-${side}`,
+      role: `wrist-${side}`,
+    }),
+    part(`hand-${side}`, 'Hand', 'capsule', [0, -0.034, 0], [palmW, palmH, palmD], skin, {
+      parent: `wrist-${side}`,
+      role: `hand-${side}`,
+      anchor: 'y-',
+    }),
+    ...fingerLen.map((len, i) =>
+      part(
+        `finger-${side}-${i + 1}`,
+        'Finger',
+        'capsule',
+        [inner * (1.5 - i) * 0.017, -palmH, 0],
+        [fingerR, len, fingerR],
+        skin,
+        { parent: `hand-${side}`, anchor: 'y-' },
+      ),
+    ),
+    part(
+      `thumb-${side}`,
+      'Thumb',
+      'capsule',
+      [inner * palmW * 0.58, -palmH * 0.22, palmD * 0.2],
+      [fingerR * 1.15, 0.052, fingerR * 1.15],
+      skin,
+      { parent: `hand-${side}`, rotation: [0.4, inner * 0.25, inner * -0.75], anchor: 'y-' },
+    ),
+  ]
+}
+
+function assemblePerson(
+  opts: PromptOptions,
+  kit: {
+    sit: number
+    action: number
+    chibi: number
+    primary: string
+    secondary: string
+    accent: string
+    dark: string
+    light: string
+  },
+): ModelSpec {
+  const sit = kit.sit
+  const action = kit.action
+  const chibi = kit.chibi
+  const skin = kit.light
+  const shirt = kit.primary
+  const trousers = kit.secondary
+  const hair = kit.dark
+  const shoes = kit.dark
+
+  const hipY = sit ? 0.72 : 0.92
+  const spineH = 0.5 + chibi * -0.1
+  const neckH = 0.13 + chibi * -0.02
+  const headSize = 0.22 + chibi * 0.12
+  const upperArm = 0.28 + chibi * -0.06
+  const lowerArm = 0.24 + chibi * -0.05
+  const upperLeg = sit ? 0.34 : 0.42 + chibi * -0.1
+  const lowerLeg = sit ? 0.32 : 0.4 + chibi * -0.1
+  const shoulderX = 0.22 + chibi * 0.04
+  const shoulderY = spineH * 0.88
+  const hipX = 0.12
+  const aPose = 0.52
+  const armLift = action ? 0.85 : 0
+
+  const parts: ModelPart[] = [
+    part('hips', 'Hips', 'sphere', [0, hipY, 0], [0.18, 0.12, 0.14], trousers, { role: 'hips' }),
+    part('body', 'Torso', 'capsule', [0, 0.06, 0], [0.36, spineH, 0.22], shirt, {
+      parent: 'hips',
+      role: 'spine',
+      anchor: 'y+',
+    }),
+    part('neck', 'Neck', 'capsule', [0, spineH, 0], [0.1, neckH, 0.1], skin, {
+      parent: 'body',
+      role: 'neck',
+      anchor: 'y+',
+    }),
+    part(
+      'head',
+      'Head',
+      'sphere',
+      [0, neckH + headSize * 0.42, 0.02],
+      [headSize, headSize * 1.08, headSize * 0.92],
+      skin,
+      { parent: 'neck', role: 'head' },
+    ),
+    part('hair', 'Hair', 'sphere', [0, headSize * 0.28, -0.02], [headSize * 1.02, headSize * 0.55, headSize * 0.95], hair, {
+      parent: 'head',
+    }),
+    part('ear-l', 'Ear', 'sphere', [-headSize * 0.48, 0, 0], [0.05, 0.07, 0.04], skin, { parent: 'head' }),
+    part('ear-r', 'Ear', 'sphere', [headSize * 0.48, 0, 0], [0.05, 0.07, 0.04], skin, { parent: 'head' }),
+    ...personFace(headSize, skin, hair),
+    part(
+      'upperArm-l',
+      'Upper arm',
+      'capsule',
+      [-shoulderX, shoulderY, 0],
+      [0.08, upperArm, 0.08],
+      skin,
+      { parent: 'body', rotation: [0.02, 0, aPose + armLift], role: 'upperArm-l', anchor: 'y-' },
+    ),
+    part(
+      'lowerArm-l',
+      'Lower arm',
+      'capsule',
+      [0, -upperArm, 0],
+      [0.07, lowerArm, 0.07],
+      skin,
+      { parent: 'upperArm-l', role: 'lowerArm-l', anchor: 'y-' },
+    ),
+    ...personHands('l', lowerArm, skin),
+    part(
+      'upperArm-r',
+      'Upper arm',
+      'capsule',
+      [shoulderX, shoulderY, 0],
+      [0.08, upperArm, 0.08],
+      skin,
+      {
+        parent: 'body',
+        rotation: [0.02 + action * 0.2, 0, -aPose - armLift * 0.6],
+        role: 'upperArm-r',
+        anchor: 'y-',
+      },
+    ),
+    part(
+      'lowerArm-r',
+      'Lower arm',
+      'capsule',
+      [0, -upperArm, 0],
+      [0.07, lowerArm, 0.07],
+      skin,
+      { parent: 'upperArm-r', role: 'lowerArm-r', anchor: 'y-' },
+    ),
+    ...personHands('r', lowerArm, skin),
+    part(
+      'upperLeg-l',
+      'Thigh',
+      'capsule',
+      [-hipX, -0.02, 0],
+      [0.1, upperLeg, 0.1],
+      trousers,
+      {
+        parent: 'hips',
+        rotation: sit ? [1.15, 0, 0.06] : [0.04, 0, 0.06],
+        role: 'upperLeg-l',
+        anchor: 'y-',
+      },
+    ),
+    part(
+      'lowerLeg-l',
+      'Shin',
+      'capsule',
+      [0, -upperLeg, 0],
+      [0.085, lowerLeg, 0.085],
+      trousers,
+      {
+        parent: 'upperLeg-l',
+        rotation: sit ? [-0.85, 0, 0] : [0, 0, 0],
+        role: 'lowerLeg-l',
+        anchor: 'y-',
+      },
+    ),
+    part(
+      'foot-l',
+      'Shoe',
+      'box',
+      [0, -lowerLeg, 0.04],
+      [0.1, 0.07, 0.2],
+      shoes,
+      { parent: 'lowerLeg-l', rotation: sit ? [0.35, 0, 0] : [0, 0, 0], role: 'foot-l' },
+    ),
+    part(
+      'upperLeg-r',
+      'Thigh',
+      'capsule',
+      [hipX, -0.02, 0],
+      [0.1, upperLeg, 0.1],
+      trousers,
+      {
+        parent: 'hips',
+        rotation: sit ? [1.15, 0, -0.06] : [0.04, 0, -0.06],
+        role: 'upperLeg-r',
+        anchor: 'y-',
+      },
+    ),
+    part(
+      'lowerLeg-r',
+      'Shin',
+      'capsule',
+      [0, -upperLeg, 0],
+      [0.085, lowerLeg, 0.085],
+      trousers,
+      {
+        parent: 'upperLeg-r',
+        rotation: sit ? [-0.85, 0, 0] : [0, 0, 0],
+        role: 'lowerLeg-r',
+        anchor: 'y-',
+      },
+    ),
+    part(
+      'foot-r',
+      'Shoe',
+      'box',
+      [0, -lowerLeg, 0.04],
+      [0.1, 0.07, 0.2],
+      shoes,
+      { parent: 'lowerLeg-r', rotation: sit ? [0.35, 0, 0] : [0, 0, 0], role: 'foot-r' },
+    ),
+  ]
+
+  return finish(
+    {
+      name: opts.description || 'Person',
+      kind: 'character',
+      style: opts.style,
+      density: opts.density,
+      parts,
+    },
+    opts,
+  )
 }
 
 export function assembleKit(opts: PromptOptions, seed = 1): ModelSpec {
@@ -650,6 +946,9 @@ export function assembleKit(opts: PromptOptions, seed = 1): ModelSpec {
   const action = opts.pose === 'action' ? 1 : 0
 
   if (looksLikeCat(opts.description)) return assembleCat(opts)
+  if (opts.kind === 'character' && looksLikePerson(opts.description)) {
+    return assemblePerson(opts, { sit, action, chibi, primary, secondary, accent, dark, light })
+  }
   if (looksLikeSpinnaker(opts.description)) return assembleSpinnaker(opts)
   if (looksLikeTree(opts.description)) return assembleTree(opts)
   if (looksLikeBarrier(opts.description)) return assembleBarrier(opts)
@@ -732,80 +1031,190 @@ export function assembleKit(opts: PromptOptions, seed = 1): ModelSpec {
     )
   }
 
-  const headY = sit ? 1.05 : 1.42
-  const bodyY = sit ? 0.55 : 0.72
+  const hipY = sit ? 0.38 : 0.46
+  const spineH = 0.5 + chibi * -0.08
   const headSize = 0.38 + chibi * 0.18 + rng() * 0.04
-  const earH = opts.kind === 'creature' ? 0.42 : 0.55
-  const legSpread = 0.22
-  const armY = bodyY + 0.28
-  const armLift = action ? 0.7 : 0.05
+  const earH = opts.kind === 'creature' ? 0.22 : 0.28
+  const upperArm = 0.2
+  const lowerArm = 0.18
+  const handR = 0.07
+  const upperLeg = sit ? 0.2 : 0.22
+  const lowerLeg = sit ? 0.2 : 0.22
+  const shoulderX = 0.28 + chibi * 0.04
+  const shoulderY = spineH * 0.82
+  const hipX = 0.13
+  const aPose = 0.48
+  const armLift = action ? 0.85 : 0
 
   const parts: ModelPart[] = [
-    part('body', 'Body', 'capsule', [0, bodyY, 0], [0.48, 0.55 + chibi * -0.08, 0.42], primary),
-    part('head', 'Head', 'sphere', [0, headY + headSize * 0.35, 0.04], [headSize, headSize, headSize], primary),
+    part('hips', 'Hips', 'sphere', [0, hipY, 0], [0.16, 0.14, 0.18], primary, { role: 'hips' }),
+    part('body', 'Body', 'capsule', [0, 0.05, 0], [0.48, spineH, 0.42], primary, {
+      parent: 'hips',
+      role: 'spine',
+      anchor: 'y+',
+    }),
+    part(
+      'head',
+      'Head',
+      'sphere',
+      [0, spineH + headSize * 0.42, 0.04],
+      [headSize, headSize, headSize],
+      primary,
+      { parent: 'body', role: 'head' },
+    ),
     part(
       'ear-l',
       'Ear',
       'capsule',
-      [-0.16, headY + headSize * 0.7 + earH * 0.25, -0.02],
+      [-headSize * 0.42, headSize * 0.38, -0.02],
       [0.1, earH, 0.08],
       secondary,
-      { rotation: [0.15, 0, 0.35] },
+      { parent: 'head', rotation: [0.15, 0, 0.35] },
     ),
     part(
       'ear-r',
       'Ear',
       'capsule',
-      [0.16, headY + headSize * 0.7 + earH * 0.25, -0.02],
+      [headSize * 0.42, headSize * 0.38, -0.02],
       [0.1, earH, 0.08],
       secondary,
-      { rotation: [0.15, 0, -0.35] },
+      { parent: 'head', rotation: [0.15, 0, -0.35] },
     ),
-    part('muzzle', 'Muzzle', 'sphere', [0, headY + 0.02, headSize * 0.55], [0.22, 0.16, 0.2], light),
-    part('nose', 'Nose', 'sphere', [0, headY + 0.04, headSize * 0.78], [0.06, 0.05, 0.06], dark),
+    part('muzzle', 'Muzzle', 'sphere', [0, -headSize * 0.12, headSize * 0.55], [0.22, 0.16, 0.2], light, {
+      parent: 'head',
+    }),
+    part('nose', 'Nose', 'sphere', [0, -headSize * 0.06, headSize * 0.78], [0.06, 0.05, 0.06], dark, {
+      parent: 'head',
+    }),
     part(
-      'arm-l',
-      'Arm',
+      'upperArm-l',
+      'Upper arm',
       'capsule',
-      [-0.42, armY, 0.02],
-      [0.12, 0.38, 0.12],
+      [-shoulderX, shoulderY, 0.02],
+      [0.11, upperArm, 0.11],
       primary,
-      { rotation: [0.2, 0, 0.55 + armLift] },
+      { parent: 'body', rotation: [0.12, 0, aPose + armLift], role: 'upperArm-l', anchor: 'y-' },
     ),
     part(
-      'arm-r',
-      'Arm',
+      'lowerArm-l',
+      'Lower arm',
       'capsule',
-      [0.42, armY, 0.02],
-      [0.12, 0.38, 0.12],
+      [0, -upperArm, 0],
+      [0.1, lowerArm, 0.1],
       primary,
-      { rotation: [0.15 + action, 0, -0.5] },
+      { parent: 'upperArm-l', role: 'lowerArm-l', anchor: 'y-' },
+    ),
+    part('hand-l', 'Hand', 'sphere', [0, -lowerArm, 0], [handR, handR, handR], secondary, {
+      parent: 'lowerArm-l',
+      role: 'hand-l',
+    }),
+    part(
+      'upperArm-r',
+      'Upper arm',
+      'capsule',
+      [shoulderX, shoulderY, 0.02],
+      [0.11, upperArm, 0.11],
+      primary,
+      {
+        parent: 'body',
+        rotation: [0.12 + action * 0.2, 0, -aPose - armLift * 0.6],
+        role: 'upperArm-r',
+        anchor: 'y-',
+      },
+    ),
+    part(
+      'lowerArm-r',
+      'Lower arm',
+      'capsule',
+      [0, -upperArm, 0],
+      [0.1, lowerArm, 0.1],
+      primary,
+      { parent: 'upperArm-r', role: 'lowerArm-r', anchor: 'y-' },
+    ),
+    part('hand-r', 'Hand', 'sphere', [0, -lowerArm, 0], [handR, handR, handR], secondary, {
+      parent: 'lowerArm-r',
+      role: 'hand-r',
+    }),
+    part(
+      'upperLeg-l',
+      'Thigh',
+      'capsule',
+      [-hipX, -0.02, 0],
+      [0.13, upperLeg, 0.13],
+      primary,
+      {
+        parent: 'hips',
+        rotation: sit ? [1.15, 0, 0.08] : [0.06, 0, 0.08],
+        role: 'upperLeg-l',
+        anchor: 'y-',
+      },
+    ),
+    part(
+      'lowerLeg-l',
+      'Shin',
+      'capsule',
+      [0, -upperLeg, 0],
+      [0.12, lowerLeg, 0.12],
+      primary,
+      {
+        parent: 'upperLeg-l',
+        rotation: sit ? [-0.85, 0, 0] : [0, 0, 0],
+        role: 'lowerLeg-l',
+        anchor: 'y-',
+      },
+    ),
+    part(
+      'foot-l',
+      'Foot',
+      'sphere',
+      [0, -lowerLeg, 0.05],
+      [0.14, 0.08, 0.2],
+      secondary,
+      { parent: 'lowerLeg-l', rotation: sit ? [0.35, 0, 0] : [0, 0, 0], role: 'foot-l' },
+    ),
+    part(
+      'upperLeg-r',
+      'Thigh',
+      'capsule',
+      [hipX, -0.02, 0],
+      [0.13, upperLeg, 0.13],
+      primary,
+      {
+        parent: 'hips',
+        rotation: sit ? [1.15, 0, -0.08] : [0.06, 0, -0.08],
+        role: 'upperLeg-r',
+        anchor: 'y-',
+      },
+    ),
+    part(
+      'lowerLeg-r',
+      'Shin',
+      'capsule',
+      [0, -upperLeg, 0],
+      [0.12, lowerLeg, 0.12],
+      primary,
+      {
+        parent: 'upperLeg-r',
+        rotation: sit ? [-0.85, 0, 0] : [0, 0, 0],
+        role: 'lowerLeg-r',
+        anchor: 'y-',
+      },
+    ),
+    part(
+      'foot-r',
+      'Foot',
+      'sphere',
+      [0, -lowerLeg, 0.05],
+      [0.14, 0.08, 0.2],
+      secondary,
+      { parent: 'lowerLeg-r', rotation: sit ? [0.35, 0, 0] : [0, 0, 0], role: 'foot-r' },
     ),
   ]
 
-  if (sit) {
-    parts.push(
-      part('leg-l', 'Leg', 'capsule', [-legSpread, 0.28, 0.28], [0.16, 0.22, 0.32], primary, {
-        rotation: [1.1, 0, 0],
-      }),
-      part('leg-r', 'Leg', 'capsule', [legSpread, 0.28, 0.28], [0.16, 0.22, 0.32], primary, {
-        rotation: [1.1, 0, 0],
-      }),
-      part('foot-l', 'Foot', 'sphere', [-legSpread, 0.12, 0.48], [0.14, 0.08, 0.2], secondary),
-      part('foot-r', 'Foot', 'sphere', [legSpread, 0.12, 0.48], [0.14, 0.08, 0.2], secondary),
-    )
-  } else {
-    parts.push(
-      part('leg-l', 'Leg', 'capsule', [-legSpread, 0.32, 0], [0.14, 0.38, 0.14], primary),
-      part('leg-r', 'Leg', 'capsule', [legSpread, 0.32, 0], [0.14, 0.38, 0.14], primary),
-      part('foot-l', 'Foot', 'sphere', [-legSpread, 0.08, 0.08], [0.14, 0.08, 0.2], secondary),
-      part('foot-r', 'Foot', 'sphere', [legSpread, 0.08, 0.08], [0.14, 0.08, 0.2], secondary),
-    )
-  }
-
   if (opts.kind === 'creature' || opts.density !== 'chunky') {
     parts.push(
-      part('tail', 'Tail', 'capsule', [0, 0.45, -0.42], [0.1, 0.12, 0.4], accent, {
+      part('tail', 'Tail', 'capsule', [0, 0.02, -0.22], [0.1, 0.12, 0.4], accent, {
+        parent: 'hips',
         rotation: [0.8, 0, 0],
       }),
     )
@@ -813,7 +1222,8 @@ export function assembleKit(opts: PromptOptions, seed = 1): ModelSpec {
 
   if (opts.density === 'fine') {
     parts.push(
-      part('bow', 'Bow', 'torus', [0, headY - 0.02, headSize * 0.2], [0.12, 0.08, 0.12], accent, {
+      part('bow', 'Bow', 'torus', [0, -headSize * 0.12, headSize * 0.35], [0.12, 0.08, 0.12], accent, {
+        parent: 'head',
         rotation: [Math.PI / 2, 0, 0],
       }),
     )
@@ -1012,7 +1422,41 @@ export function reviseKit(
   }
 
   if (mode === 'pose') {
-    const posed = new Set(['arm-l', 'arm-r', 'leg-l', 'leg-r', 'foot-l', 'foot-r', 'tail', 'body', 'head'])
+    const posed = new Set([
+      'hips',
+      'body',
+      'head',
+      'neck',
+      'upperArm-l',
+      'upperArm-r',
+      'lowerArm-l',
+      'lowerArm-r',
+      'wrist-l',
+      'wrist-r',
+      'hand-l',
+      'hand-r',
+      'jaw',
+      'mouth',
+      'lip-upper',
+      'mouth-cavity',
+      'throat',
+      'teeth-upper',
+      'teeth-lower',
+      'tongue',
+      'brow-l',
+      'brow-r',
+      'upperLeg-l',
+      'upperLeg-r',
+      'lowerLeg-l',
+      'lowerLeg-r',
+      'arm-l',
+      'arm-r',
+      'leg-l',
+      'leg-r',
+      'foot-l',
+      'foot-r',
+      'tail',
+    ])
     const byId = new Map(target.parts.map((part) => [part.id, part]))
     return {
       ...current,

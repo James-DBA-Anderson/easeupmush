@@ -8,7 +8,7 @@ export default defineConfig({
 		assets: {
 			// Terrain mesh is too big for Worker static assets (25 MiB/file).
 			// Serve it from R2; everything else stays on the static dist/ site.
-			runWorkerFirst: ["/api/*", "/games/simpompey/models/portsmouth-terrain.bin"],
+			runWorkerFirst: ["/api/*", "/ingest/*", "/games/simpompey/models/portsmouth-terrain.bin"],
 		},
 		env: {
 			SCORES: bindings.kv(),

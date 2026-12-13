@@ -36,6 +36,7 @@
         --tracking-label: 0.1em;
         --tracking-display: 0.04em;
         --hud-h: 44px;
+        --status-h: 40px;
       }
 
       * {
@@ -61,9 +62,11 @@
       body.is-booting .hud,
       body.is-booting .dock,
       body.is-booting .map-chrome,
+      body.is-booting .status-bar,
       body.is-title .hud,
       body.is-title .dock,
-      body.is-title .map-chrome {
+      body.is-title .map-chrome,
+      body.is-title .status-bar {
         opacity: 0;
         pointer-events: none;
       }
@@ -180,6 +183,16 @@
         gap: clamp(8px, 1.6vh, 18px);
       }
 
+      .title-screen.is-briefing .title-screen__inner {
+        width: min(820px, 100%);
+      }
+
+      .title-screen.is-briefing .title-menu,
+      .title-menu[hidden],
+      .briefing[hidden] {
+        display: none;
+      }
+
       .title-screen__name {
         font-family: var(--font-ui);
         font-weight: 800;
@@ -242,6 +255,22 @@
         opacity: 0.78;
       }
 
+      body.is-explore .status-bar__play,
+      body:not(.is-plan) .hud__inbox,
+      body:not(.is-plan) .hud__people,
+      body:not(.is-plan) .hud__defence,
+      body:not(.is-plan) .hud__offence,
+      body:not(.is-plan) .hud__diplomacy,
+      body:not(.is-plan) #dock-people,
+      body:not(.is-plan) #dock-defence,
+      body:not(.is-plan) #dock-offence,
+      body:not(.is-plan) #dock-diplomacy,
+      body:not(.is-plan) .map-filters__plan,
+      body:not(.is-plan) .status-bar__pause,
+      body:not(.is-plan) .status-bar__chips {
+        display: none;
+      }
+
       .title-card__kicker {
         font-family: var(--font-display);
         font-size: 0.72rem;
@@ -301,8 +330,107 @@
         transition: width 0.28s ease;
       }
 
+      .briefing {
+        display: flex;
+        flex-direction: column;
+        gap: clamp(10px, 1.8vh, 16px);
+      }
+
+      .briefing__kicker {
+        font-family: var(--font-display);
+        font-size: 0.72rem;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--sodium);
+        text-align: center;
+      }
+
+      .briefing__title {
+        font-family: var(--font-ui);
+        font-weight: 800;
+        font-size: clamp(1.7rem, 5.5vw, 2.4rem);
+        letter-spacing: 0.01em;
+        line-height: 0.95;
+        text-align: center;
+      }
+
+      .briefing__lede {
+        margin: 0;
+        color: var(--foam);
+        font-size: clamp(0.86rem, 1.8vh, 0.95rem);
+        line-height: 1.45;
+      }
+
+      .briefing__needs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+
+      .briefing__col {
+        border: 1px solid rgba(200, 221, 230, 0.16);
+        border-radius: 12px;
+        padding: 12px 14px 14px;
+        background: rgba(7, 20, 26, 0.45);
+      }
+
+      .briefing__col h3 {
+        font-family: var(--font-display);
+        font-size: 0.72rem;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--sodium);
+        margin: 0 0 8px;
+      }
+
+      .briefing__col ul {
+        margin: 0;
+        padding: 0 0 0 1.15em;
+        color: var(--foam);
+        font-size: 0.86rem;
+        line-height: 1.4;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .briefing__col strong {
+        color: var(--chalk);
+        font-weight: 700;
+      }
+
+      .briefing__cta {
+        appearance: none;
+        align-self: center;
+        margin-top: 4px;
+        padding: 12px 22px;
+        border-radius: 12px;
+        border: 1px solid rgba(240, 162, 58, 0.7);
+        background: var(--sodium);
+        color: var(--ink);
+        font-family: var(--font-ui);
+        font-weight: 800;
+        font-size: 1rem;
+        letter-spacing: 0.01em;
+        cursor: pointer;
+      }
+
+      .briefing__cta:hover,
+      .briefing__cta:focus-visible {
+        outline: none;
+        filter: brightness(1.06);
+      }
+
+      .briefing__cta-note {
+        margin: 0;
+        text-align: center;
+        font-size: 0.8rem;
+        color: rgba(200, 221, 230, 0.72);
+      }
+
       @media (max-width: 640px) {
-        .title-screen__choices {
+        .title-screen__choices,
+        .briefing__needs {
           grid-template-columns: 1fr;
         }
       }
@@ -322,6 +450,7 @@
         position: fixed;
         inset: 0;
         top: calc(var(--hud-h) + env(safe-area-inset-top, 0px));
+        bottom: calc(var(--status-h) + env(safe-area-inset-bottom, 0px));
         z-index: 15;
         pointer-events: none;
         overflow: hidden;
@@ -386,13 +515,14 @@
         padding: 3px;
         border-radius: 9px;
         background: rgba(7, 20, 26, 0.55);
+        overflow-x: auto;
       }
 
       .hud__tab {
         appearance: none;
         border: 0;
         border-radius: 7px;
-        padding: 6px 14px;
+        padding: 6px 11px;
         background: transparent;
         color: var(--foam);
         font-family: var(--font-display);
@@ -487,6 +617,32 @@
         margin-left: auto;
       }
 
+      .hud__inbox {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .hud__badge {
+        min-width: 1.15rem;
+        height: 1.15rem;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: var(--sodium);
+        color: var(--ink);
+        font-family: var(--font-ui);
+        font-size: 0.68rem;
+        font-weight: 800;
+        line-height: 1.15rem;
+        text-align: center;
+      }
+
+      .hud__inbox.has-mail {
+        border-color: var(--sodium);
+        color: var(--sodium);
+      }
+
       .hud__icon,
       .dock__icon {
         appearance: none;
@@ -530,7 +686,7 @@
         flex-direction: column;
         width: 300px;
         max-width: calc(100vw - 24px);
-        max-height: calc(100dvh - var(--hud-h) - env(safe-area-inset-top, 0px) - 16px);
+        max-height: calc(100dvh - var(--hud-h) - var(--status-h) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px);
         background: rgba(7, 20, 26, 0.88);
         border: 1px solid rgba(200, 221, 230, 0.18);
         border-radius: 14px;
@@ -546,6 +702,19 @@
 
       .dock--layers {
         right: max(12px, env(safe-area-inset-right));
+      }
+
+      .dock--people,
+      .dock--defence,
+      .dock--offence,
+      .dock--diplomacy {
+        left: max(12px, env(safe-area-inset-left));
+      }
+
+      .dock--defence,
+      .dock--offence,
+      .dock--diplomacy {
+        width: 340px;
       }
 
       .dock.is-away {
@@ -608,13 +777,475 @@
         position: fixed;
         left: max(12px, env(safe-area-inset-left));
         right: max(12px, env(safe-area-inset-right));
-        bottom: max(10px, env(safe-area-inset-bottom));
+        bottom: calc(var(--status-h) + env(safe-area-inset-bottom, 0px) + 8px);
         z-index: 22;
         display: flex;
         flex-direction: column;
         align-items: flex-end;
         gap: 8px;
         pointer-events: none;
+      }
+
+      .status-bar {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 28;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: var(--status-h);
+        padding: 6px 10px;
+        padding-bottom: max(6px, env(safe-area-inset-bottom));
+        padding-left: max(10px, env(safe-area-inset-left));
+        padding-right: max(10px, env(safe-area-inset-right));
+        background: rgba(7, 20, 26, 0.86);
+        border-top: 1px solid rgba(200, 221, 230, 0.16);
+        backdrop-filter: blur(10px);
+        pointer-events: auto;
+      }
+
+      .status-bar__play {
+        display: flex;
+        align-items: baseline;
+        gap: 16px;
+        flex: 0 0 auto;
+      }
+
+      .status-bar__pause {
+        appearance: none;
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        margin: 0;
+        padding: 3px 8px;
+        border: 1px solid rgba(200, 221, 230, 0.22);
+        border-radius: 8px;
+        background: rgba(7, 20, 26, 0.45);
+        color: var(--chalk);
+        font: inherit;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+
+      .status-bar__pause:hover,
+      .status-bar__pause:focus-visible {
+        border-color: rgba(200, 224, 0, 0.45);
+        outline: none;
+      }
+
+      .status-bar__pause.is-on {
+        border-color: rgba(200, 224, 0, 0.55);
+      }
+
+      .status-bar__pause.is-on .status-bar__value {
+        color: var(--sodium);
+      }
+
+      .pause-flag {
+        display: none;
+        position: fixed;
+        top: calc(var(--hud-h) + env(safe-area-inset-top, 0px) + 10px);
+        left: 50%;
+        z-index: 24;
+        transform: translateX(-50%);
+        margin: 0;
+        padding: 6px 12px;
+        border: 1px solid rgba(200, 224, 0, 0.45);
+        border-radius: 999px;
+        background: rgba(7, 20, 26, 0.82);
+        color: var(--sodium);
+        font-family: var(--font-display);
+        font-size: 0.68rem;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        pointer-events: none;
+      }
+
+      body.is-paused .pause-flag {
+        display: block;
+      }
+
+      body.is-battle .pause-flag {
+        display: none;
+      }
+
+      .status-bar__stat {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        margin: 0;
+        white-space: nowrap;
+      }
+
+      .status-bar__kicker {
+        font-family: var(--font-display);
+        font-size: 0.62rem;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--sodium);
+      }
+
+      .status-bar__value {
+        font-family: var(--font-ui);
+        font-weight: 800;
+        font-size: 0.92rem;
+        letter-spacing: 0.01em;
+        color: var(--chalk);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .status-bar__value.is-good,
+      .people__mood-word.is-good,
+      .people__mood-score.is-good {
+        color: #2ee86a;
+      }
+
+      .status-bar__value.is-warn,
+      .people__mood-word.is-warn,
+      .people__mood-score.is-warn {
+        color: var(--sodium);
+      }
+
+      .status-bar__value.is-bad,
+      .people__mood-word.is-bad,
+      .people__mood-score.is-bad {
+        color: #ff6b6b;
+      }
+
+      .battle {
+        position: fixed;
+        top: calc(var(--hud-h) + env(safe-area-inset-top, 0px) + 10px);
+        left: 50%;
+        z-index: 26;
+        width: min(420px, calc(100vw - 24px));
+        transform: translateX(-50%);
+        padding: 14px 16px 16px;
+        border: 1px solid rgba(255, 90, 58, 0.45);
+        border-radius: 14px;
+        background: rgba(18, 8, 8, 0.88);
+        color: var(--chalk);
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 180, 140, 0.12);
+        backdrop-filter: blur(10px);
+        pointer-events: auto;
+      }
+
+      .battle[hidden] {
+        display: none;
+      }
+
+      .battle__kicker {
+        margin: 0 0 4px;
+        font-family: var(--font-display);
+        font-size: 0.68rem;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #ff6b4a;
+      }
+
+      .battle__title {
+        margin: 0;
+        font-family: var(--font-display);
+        font-size: 1.35rem;
+        letter-spacing: var(--tracking-display);
+        line-height: 1.05;
+      }
+
+      .battle__lede {
+        margin: 6px 0 12px;
+        font-size: 0.86rem;
+        line-height: 1.35;
+        color: rgba(232, 240, 244, 0.78);
+      }
+
+      .battle__forces {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+
+      .battle__side {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .battle__side span {
+        font-family: var(--font-display);
+        font-size: 0.62rem;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: rgba(232, 240, 244, 0.62);
+      }
+
+      .battle__side strong {
+        font-variant-numeric: tabular-nums;
+        font-size: 1.2rem;
+        font-weight: 800;
+        line-height: 1;
+      }
+
+      .battle__side--foe strong {
+        color: #ff6b4a;
+      }
+
+      .battle__side--us strong {
+        color: #c8e000;
+      }
+
+      .battle__bar {
+        height: 8px;
+        border-radius: 4px;
+        background: rgba(200, 221, 230, 0.14);
+        overflow: hidden;
+      }
+
+      .battle__bar span {
+        display: block;
+        height: 100%;
+        width: 100%;
+        border-radius: inherit;
+        transition: width 0.2s linear;
+      }
+
+      .battle__side--foe .battle__bar span {
+        background: #ff6b4a;
+      }
+
+      .battle__side--us .battle__bar span {
+        background: #c8e000;
+      }
+
+      .battle__log {
+        min-height: 2.6em;
+        margin: 12px 0 0;
+        font-size: 0.9rem;
+        line-height: 1.35;
+        color: var(--chalk);
+      }
+
+      .battle__stand {
+        appearance: none;
+        display: block;
+        width: 100%;
+        margin: 12px 0 0;
+        padding: 10px 14px;
+        border-radius: 10px;
+        border: 1px solid rgba(200, 221, 230, 0.22);
+        background: var(--sodium);
+        color: var(--ink);
+        font-family: var(--font-ui);
+        font-size: 0.92rem;
+        font-weight: 800;
+        cursor: pointer;
+      }
+
+      .battle__stand:hover,
+      .battle__stand:focus-visible {
+        filter: brightness(1.08);
+        outline: none;
+      }
+
+      .battle__stand[hidden] {
+        display: none;
+      }
+
+      body.is-battle .dock,
+      body.is-battle .hud__tabs,
+      body.is-battle .hud__nav,
+      body.is-battle #drive-toggle {
+        opacity: 0.38;
+        pointer-events: none;
+      }
+
+      body.is-battle .hud__inbox {
+        opacity: 0.55;
+        pointer-events: none;
+      }
+
+      body:not(.is-plan) .battle {
+        display: none;
+      }
+
+      .people__mood {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin: 0 0 4px;
+      }
+
+      .people__mood-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .people__mood-word {
+        font-family: var(--font-display);
+        font-size: 1.35rem;
+        letter-spacing: var(--tracking-display);
+        line-height: 1;
+      }
+
+      .people__mood-score {
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .people__meter {
+        height: 8px;
+        border-radius: 4px;
+        background: rgba(200, 221, 230, 0.14);
+        overflow: hidden;
+      }
+
+      .people__meter-fill {
+        display: block;
+        height: 100%;
+        width: 0;
+        border-radius: inherit;
+        background: #2ee86a;
+        transition: width 0.28s ease, background 0.28s ease;
+      }
+
+      .people__meter-fill.is-good {
+        background: #2ee86a;
+      }
+
+      .people__meter-fill.is-ok {
+        background: var(--chalk);
+      }
+
+      .people__meter-fill.is-warn {
+        background: var(--sodium);
+      }
+
+      .people__meter-fill.is-bad {
+        background: #ff6b6b;
+      }
+
+      .tree__chips,
+      .tree__block {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin: 0 0 14px;
+      }
+
+      .tree__chips-row,
+      .tree__acts,
+      .tree__node-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .tree__stat {
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .tree__stat span,
+      .tree__h,
+      .tree__meta {
+        font-family: var(--font-display);
+        font-size: 0.62rem;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--sodium);
+      }
+
+      .tree__stat strong,
+      .tree__name {
+        font-weight: 800;
+        font-size: 0.95rem;
+        color: var(--chalk);
+      }
+
+      .tree__lede,
+      .tree__blurb {
+        margin: 0;
+        font-size: 0.78rem;
+        line-height: 1.35;
+        color: rgba(232, 240, 244, 0.72);
+      }
+
+      .tree__h {
+        margin: 0;
+        color: var(--sodium);
+      }
+
+      .tree__node {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px 10px;
+        border: 1px solid rgba(200, 221, 230, 0.16);
+        border-radius: 10px;
+        background: rgba(7, 20, 26, 0.35);
+      }
+
+      .tree__node.is-on {
+        border-color: rgba(200, 224, 0, 0.45);
+      }
+
+      .tree__node.is-locked {
+        opacity: 0.62;
+      }
+
+      .tree__node button,
+      .tree__acts button {
+        appearance: none;
+        border: 1px solid rgba(200, 221, 230, 0.22);
+        background: rgba(7, 20, 26, 0.45);
+        color: var(--chalk);
+        border-radius: 8px;
+        padding: 7px 10px;
+        font-family: var(--font-ui);
+        font-size: 0.78rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .tree__node button:disabled {
+        cursor: default;
+        opacity: 0.7;
+      }
+
+      .tree__acts button {
+        flex: 1;
+      }
+
+      .tree__acts button.is-on {
+        border-color: #c8e000;
+        color: #c8e000;
+      }
+
+      .tree__brush button {
+        flex: 1;
+      }
+
+      .tree__take {
+        border-color: rgba(255, 107, 107, 0.45);
+        color: #ffb0b0;
+      }
+
+      .tree__node.is-on button:not(:disabled) {
+        border-color: #c8e000;
+        color: #c8e000;
+      }
+
+      .people__lede {
+        margin: 0;
+        font-size: 0.78rem;
+        line-height: 1.4;
+        color: var(--foam);
       }
 
       body.is-layers .map-chrome {
@@ -626,12 +1257,13 @@
         display: flex;
         align-items: baseline;
         gap: 10px;
-        align-self: stretch;
+        flex: 1 1 auto;
+        min-width: 0;
         margin: 0;
-        padding: 5px 9px;
+        padding: 2px 0;
         border: 0;
-        border-radius: 8px;
-        background: rgba(7, 20, 26, 0.72);
+        border-radius: 0;
+        background: transparent;
         color: rgba(200, 221, 230, 0.78);
         font-family: var(--font-ui);
         font-size: 0.68rem;
@@ -651,6 +1283,9 @@
       .map-credit__text {
         flex: 1;
         min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
 
       .map-credit__more {
@@ -965,6 +1600,183 @@
         color: rgba(200, 221, 230, 0.72);
       }
 
+      .inbox {
+        width: min(720px, calc(100vw - 24px));
+        max-height: min(80dvh, 640px);
+        margin: auto;
+        padding: 0;
+        border: 1px solid rgba(200, 221, 230, 0.16);
+        border-radius: 16px;
+        background: #0d1f26;
+        color: var(--chalk);
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+        overflow: hidden;
+      }
+
+      .inbox::backdrop {
+        background: rgba(7, 20, 26, 0.72);
+      }
+
+      .inbox__panel {
+        display: flex;
+        flex-direction: column;
+        max-height: min(80dvh, 640px);
+      }
+
+      .inbox__grid {
+        display: grid;
+        grid-template-columns: minmax(0, 16rem) minmax(0, 1fr);
+        min-height: 0;
+        flex: 1;
+      }
+
+      .inbox__list-pane {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        border-right: 1px solid rgba(200, 221, 230, 0.12);
+      }
+
+      .inbox__list {
+        list-style: none;
+        margin: 0;
+        padding: 8px;
+        overflow: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .inbox__empty {
+        margin: 0;
+        padding: 18px 14px;
+        color: rgba(200, 221, 230, 0.72);
+        font-size: 0.88rem;
+        line-height: 1.4;
+      }
+
+      .inbox__empty[hidden],
+      .inbox__detail[hidden] {
+        display: none;
+      }
+
+      .inbox__row {
+        appearance: none;
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+        padding: 9px 10px;
+        border-radius: 10px;
+        border: 1px solid rgba(200, 221, 230, 0.12);
+        background: rgba(7, 20, 26, 0.45);
+        color: inherit;
+        cursor: pointer;
+        text-align: left;
+      }
+
+      .inbox__row:hover,
+      .inbox__row:focus-visible {
+        border-color: var(--sodium);
+        outline: none;
+      }
+
+      .inbox__row.is-on {
+        border-color: var(--sodium);
+        background: rgba(240, 162, 58, 0.1);
+      }
+
+      .inbox__row.is-unread .inbox__row-title {
+        font-weight: 800;
+      }
+
+      .inbox__row-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+      }
+
+      .inbox__row-title {
+        font-size: 0.88rem;
+        line-height: 1.3;
+      }
+
+      .inbox__day {
+        font-size: 0.68rem;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: rgba(200, 221, 230, 0.62);
+        white-space: nowrap;
+      }
+
+      .inbox__kind {
+        font-family: var(--font-display);
+        font-size: 0.62rem;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--sodium);
+      }
+
+      .inbox__kind--emergency {
+        color: #ff6b6b;
+      }
+
+      .inbox__kind--planning {
+        color: var(--sodium);
+      }
+
+      .inbox__kind--complaint {
+        color: #8ec8ff;
+      }
+
+      .inbox__kind--briefing {
+        color: #9fe7d8;
+      }
+
+      .inbox__detail {
+        min-height: 0;
+        overflow: auto;
+        padding: 16px 18px 18px;
+      }
+
+      .inbox__title {
+        margin: 6px 0 8px;
+        font-family: var(--font-ui);
+        font-weight: 800;
+        font-size: 1.15rem;
+        letter-spacing: 0.01em;
+        line-height: 1.2;
+      }
+
+      .inbox__meta,
+      .inbox__body {
+        margin: 0 0 12px;
+        color: var(--foam);
+        font-size: 0.92rem;
+        line-height: 1.45;
+      }
+
+      .inbox__actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      @media (max-width: 640px) {
+        .inbox__grid {
+          grid-template-columns: 1fr;
+        }
+
+        .inbox__list-pane {
+          border-right: 0;
+          border-bottom: 1px solid rgba(200, 221, 230, 0.12);
+          max-height: 38vh;
+        }
+      }
+
       .planner__layer {
         display: flex;
         flex-direction: column;
@@ -1063,6 +1875,10 @@
         background: linear-gradient(90deg, #123048, #2a8070, #e8c440, #e24a3a);
       }
 
+      .planner__legend.is-morale .planner__ramp {
+        background: linear-gradient(90deg, #c43034, #e88c34, #e8c440, #46e876);
+      }
+
       #speedo {
         position: fixed;
         left: 16px;
@@ -1127,6 +1943,15 @@
           font-size: 0.88rem;
         }
 
+        .battle {
+          width: min(100vw - 16px, 400px);
+          padding: 12px 12px 14px;
+        }
+
+        .battle__title {
+          font-size: 1.18rem;
+        }
+
         .hud__icon,
         .dock__icon {
           width: 42px;
@@ -1151,6 +1976,14 @@
 
         .map-credit {
           font-size: 0.58rem;
+        }
+
+        .status-bar {
+          gap: 8px;
+        }
+
+        .status-bar__value {
+          font-size: 0.82rem;
         }
 
         .cam-pad__grid {
@@ -1211,12 +2044,20 @@
       }
 
       @media (max-width: 640px) {
-        body.is-map.is-layers .dock {
+        body.is-map.is-layers .dock,
+        body.is-people.is-layers .dock,
+        body.is-defence.is-layers .dock,
+        body.is-offence.is-layers .dock,
+        body.is-diplomacy.is-layers .dock {
           width: calc(50vw - 10px);
           max-width: none;
         }
 
-        body.is-map.is-layers .planner__zones {
+        body.is-map.is-layers .planner__zones,
+        body.is-people.is-layers .planner__zones,
+        body.is-defence.is-layers .planner__zones,
+        body.is-offence.is-layers .planner__zones,
+        body.is-diplomacy.is-layers .planner__zones {
           grid-template-columns: 1fr;
         }
 
@@ -1295,18 +2136,54 @@
   <body class="is-title">
     <div id="title" class="title-screen" role="dialog" aria-labelledby="title-name" aria-modal="true">
       <div class="title-screen__inner">
-        <h1 class="title-screen__name" id="title-name">SimPompey</h1>
-        <div class="title-screen__choices">
-          <button type="button" class="title-card title-card--primary" id="title-explore">
-            <span class="title-card__kicker">Play now</span>
-            <span class="title-card__title">Explore the map</span>
-            <span class="title-card__copy">Wander Pompey and turn on land use, flood, crime, deprivation, broadband, and the rest.</span>
-          </button>
-          <button type="button" class="title-card title-card--soon" id="title-plan">
-            <span class="title-card__kicker">Coming soon</span>
-            <span class="title-card__title">Become the city's planner</span>
-            <span class="title-card__copy">Zone the island, paint land use, and run Portsmouth as a city.</span>
-          </button>
+        <div class="title-menu" id="title-menu">
+          <h1 class="title-screen__name" id="title-name">SimPompey</h1>
+          <div class="title-screen__choices">
+            <button type="button" class="title-card title-card--primary" id="title-plan">
+              <span class="title-card__kicker">Play now</span>
+              <span class="title-card__title">Become the city's planner</span>
+              <span class="title-card__copy">London's gone. Portsea stands alone. Take the keys to Fort Portsmouth.</span>
+            </button>
+            <button type="button" class="title-card" id="title-explore">
+              <span class="title-card__kicker">Explore</span>
+              <span class="title-card__title">Explore the map</span>
+              <span class="title-card__copy">Wander Pompey and turn on land use, flood, crime, deprivation, broadband, and the rest.</span>
+            </button>
+          </div>
+        </div>
+        <div class="briefing" id="title-briefing" hidden>
+          <p class="briefing__kicker">Year four after London</p>
+          <h2 class="briefing__title" id="briefing-title" tabindex="-1">Fort Portsmouth</h2>
+          <p class="briefing__lede">
+            London was taken down. In the years after, the country fell apart — factions on the mainland, each one after a harbour and a navy town. Pompey told them no. They cut the roads, so we cut the rest: bridges, mains, the lot. Portsea Island is Fort Portsmouth now.
+          </p>
+          <p class="briefing__lede">
+            You've been elected mayor. Raise the defences. Do trade with whoever will still talk — Gosport across the water, the Island, and ships from further abroad. Keep this rock fed, or it copps.
+          </p>
+          <div class="briefing__needs">
+            <section class="briefing__col">
+              <h3>Short of</h3>
+              <ul>
+                <li><strong>Fresh water</strong> — the Havant springs sit on the other side of the creek</li>
+                <li><strong>Grub and grain</strong> — no farms left that can feed the island</li>
+                <li><strong>Diesel and heating oil</strong> — the grid died with the mainland</li>
+                <li><strong>Medicine</strong> — QA is over the water; St Mary's has to stretch</li>
+                <li><strong>Steel, timber and aggregate</strong> — for the wall and the cuts</li>
+              </ul>
+            </section>
+            <section class="briefing__col">
+              <h3>Must secure</h3>
+              <ul>
+                <li><strong>The harbour mouth</strong> and the Southsea sea wall</li>
+                <li><strong>Portsbridge and the M275 cut</strong> — keep the mainland out</li>
+                <li><strong>Fishing grounds</strong> and a grain store that lasts the winter</li>
+                <li><strong>Trade</strong> with the Island, Cherbourg, and any Hampshire lot that isn't trying to own us</li>
+                <li><strong>Fuel</strong> and a generating plant that actually runs</li>
+              </ul>
+            </section>
+          </div>
+          <button type="button" class="briefing__cta" id="title-take-office">Take the keys</button>
+          <p class="briefing__cta-note">Fifty million in the purse. Don't spend it on a fountain.</p>
         </div>
         <p class="title-screen__soon" id="title-soon-note" hidden></p>
         <div class="title-screen__load">
@@ -1329,6 +2206,10 @@
     <header class="hud" id="hud">
       <div class="hud__tabs">
         <button type="button" class="hud__tab" id="tab-map" data-panel="map" aria-pressed="false" aria-controls="dock-map">Map</button>
+        <button type="button" class="hud__tab hud__people" id="tab-people" data-panel="people" aria-pressed="false" aria-controls="dock-people">People</button>
+        <button type="button" class="hud__tab hud__defence" id="tab-defence" data-panel="defence" aria-pressed="false" aria-controls="dock-defence">Defence</button>
+        <button type="button" class="hud__tab hud__offence" id="tab-offence" data-panel="offence" aria-pressed="false" aria-controls="dock-offence">Offence</button>
+        <button type="button" class="hud__tab hud__diplomacy" id="tab-diplomacy" data-panel="diplomacy" aria-pressed="false" aria-controls="dock-diplomacy">Diplomacy</button>
         <button type="button" class="hud__tab" id="tab-layers" data-panel="layers" aria-pressed="false" aria-controls="dock-layers">Layers</button>
       </div>
       <nav class="hud__nav" aria-label="Viewpoints">
@@ -1339,6 +2220,10 @@
         </label>
       </nav>
       <div class="hud__tools">
+        <button type="button" class="hud__nav-btn hud__inbox" id="inbox-toggle" aria-haspopup="dialog" aria-controls="inbox">
+          Inbox
+          <span class="hud__badge" id="inbox-badge" hidden>0</span>
+        </button>
         <button type="button" class="hud__nav-btn" id="drive-toggle" aria-pressed="false">Drive</button>
       </div>
     </header>
@@ -1358,12 +2243,91 @@
         <label><input type="checkbox" data-filter="trains" checked /> Trains</label>
         <label><input type="checkbox" data-filter="vegetation" checked /> Trees &amp; parks</label>
         <label><input type="checkbox" data-filter="ships" checked /> Ships</label>
+        <label class="map-filters__plan"><input type="checkbox" data-filter="militia" checked /> Militia</label>
         <label><input type="checkbox" data-filter="power" checked /> Power</label>
         <label><input type="checkbox" data-filter="roadLabels" /> Road labels</label>
         <label><input type="checkbox" data-filter="buildingLabels" /> Building labels</label>
         <label><input type="checkbox" data-filter="areaLabels" /> Area labels</label>
-        <p class="map-filters__hint">Drag to pan · scroll zooms to cursor · right-drag to tilt · double-click to close in · T aerial · [ ] viewpoints · M map · B layers · WASD to move · Q/E height</p>
+        <p class="map-filters__hint">Drag to pan · scroll zooms to cursor · right-drag to tilt · double-click to close in · T aerial · [ ] viewpoints · M map · P people · F defence · O offence · N diplomacy · B layers · Space pause · WASD to move · Q/E height</p>
       </div>
+    </aside>
+    <aside class="dock dock--people is-away" id="dock-people">
+      <div class="dock__head">
+        <h2>People</h2>
+        <button type="button" class="dock__icon" data-close="people" title="Hide people" aria-label="Hide people">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="m8 8 8 8M16 8l-8 8"/>
+          </svg>
+        </button>
+      </div>
+      <div class="planner dock__pane" id="people-pane">
+        <div class="people__mood">
+          <div class="people__mood-row">
+            <span class="people__mood-word" id="people-morale-word">—</span>
+            <span class="people__mood-score" id="people-morale-score">—</span>
+          </div>
+          <div class="people__meter" aria-hidden="true">
+            <span class="people__meter-fill" id="people-morale-fill"></span>
+          </div>
+          <p class="people__lede">How chuffed the island is. Crime, deprivation, dirty air and flood risk pull it down; parks and civic kit give it a lift.</p>
+        </div>
+        <div class="planner__layer">
+          <button type="button" data-view="morale">Morale</button>
+        </div>
+        <div class="planner__layer">
+          <button type="button" data-view="density">Population density</button>
+        </div>
+      </div>
+    </aside>
+    <aside class="dock dock--defence is-away" id="dock-defence">
+      <div class="dock__head">
+        <h2>Defence</h2>
+        <button type="button" class="dock__icon" data-close="defence" title="Hide defence" aria-label="Hide defence">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="m8 8 8 8M16 8l-8 8"/>
+          </svg>
+        </button>
+      </div>
+      <div class="planner dock__pane">
+        <section class="tree__block" id="defence-ground">
+          <h3 class="tree__h">Ground</h3>
+          <p class="tree__lede">The island from above. Lime is militia land. Paint more, or lift it off. Look to pan.</p>
+          <div class="tree__acts">
+            <button type="button" data-tool="query">Look</button>
+            <button type="button" data-tool="defence">Paint</button>
+            <button type="button" data-tool="dezone">Lift</button>
+          </div>
+          <div class="tree__acts tree__brush">
+            <button type="button" data-brush="1">Tight</button>
+            <button type="button" data-brush="2">Mid</button>
+            <button type="button" data-brush="4">Wide</button>
+          </div>
+          <p class="tree__meta" id="defence-ground-info">Hover militia ground</p>
+        </section>
+        <div id="defence-tree"></div>
+      </div>
+    </aside>
+    <aside class="dock dock--offence is-away" id="dock-offence">
+      <div class="dock__head">
+        <h2>Offence</h2>
+        <button type="button" class="dock__icon" data-close="offence" title="Hide offence" aria-label="Hide offence">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="m8 8 8 8M16 8l-8 8"/>
+          </svg>
+        </button>
+      </div>
+      <div class="planner dock__pane" id="offence-tree"></div>
+    </aside>
+    <aside class="dock dock--diplomacy is-away" id="dock-diplomacy">
+      <div class="dock__head">
+        <h2>Diplomacy</h2>
+        <button type="button" class="dock__icon" data-close="diplomacy" title="Hide diplomacy" aria-label="Hide diplomacy">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="m8 8 8 8M16 8l-8 8"/>
+          </svg>
+        </button>
+      </div>
+      <div class="planner dock__pane" id="diplomacy-tree"></div>
     </aside>
     <aside class="dock dock--layers is-away" id="dock-layers">
       <div class="dock__head">
@@ -1380,6 +2344,9 @@
         </div>
         <div class="planner__layer">
           <button type="button" data-view="density">Population density</button>
+        </div>
+        <div class="planner__layer">
+          <button type="button" data-view="defence">Defence</button>
         </div>
         <div class="planner__layer">
           <button type="button" data-view="zones">Land use</button>
@@ -1493,6 +2460,25 @@
         <p class="planner__hint">1–9 layers · Esc close · -/= brush</p>
       </div>
     </aside>
+    <div class="battle" id="battle" hidden>
+      <p class="battle__kicker">Raid</p>
+      <h2 class="battle__title" id="battle-title">Raid</h2>
+      <p class="battle__lede" id="battle-lede"></p>
+      <div class="battle__forces">
+        <div class="battle__side battle__side--foe">
+          <span>Them</span>
+          <strong id="battle-foe">0</strong>
+          <div class="battle__bar"><span id="battle-foe-fill"></span></div>
+        </div>
+        <div class="battle__side battle__side--us">
+          <span>Militia</span>
+          <strong id="battle-us">0</strong>
+          <div class="battle__bar"><span id="battle-us-fill"></span></div>
+        </div>
+      </div>
+      <p class="battle__log" id="battle-log" aria-live="polite"></p>
+      <button type="button" class="battle__stand" id="battle-stand" hidden>Stand down</button>
+    </div>
     <div id="speedo" hidden>0 mph</div>
     <div id="minimap" hidden>
       <span class="minimap__n">N</span>
@@ -1574,11 +2560,64 @@
         </button>
       </div>
     </div>
-    <button type="button" class="map-credit" id="map-credit" aria-haspopup="dialog" aria-controls="sources" title="All data sources">
-      <span class="map-credit__text" id="map-credit-text" aria-live="polite">Map data © OpenStreetMap contributors</span>
-      <span class="map-credit__more">Details</span>
-    </button>
     </div>
+    <p class="pause-flag" id="pause-flag">Paused</p>
+    <footer class="status-bar" id="status-bar">
+      <div class="status-bar__play">
+        <button type="button" class="status-bar__pause" id="sim-pause" aria-pressed="false" title="Pause the day (Space)">
+          <span class="status-bar__kicker">Time</span>
+          <span class="status-bar__value" id="sim-pause-label">Run</span>
+        </button>
+        <p class="status-bar__stat">
+          <span class="status-bar__kicker">Day</span>
+          <span class="status-bar__value" id="status-day">1</span>
+        </p>
+        <p class="status-bar__stat">
+          <span class="status-bar__kicker">Purse</span>
+          <span class="status-bar__value" id="status-money">£50,000,000</span>
+        </p>
+        <p class="status-bar__stat">
+          <span class="status-bar__kicker">People</span>
+          <span class="status-bar__value" id="status-people">—</span>
+        </p>
+        <p class="status-bar__stat">
+          <span class="status-bar__kicker">Militia</span>
+          <span class="status-bar__value" id="status-militia">—</span>
+        </p>
+        <p class="status-bar__stat status-bar__chips">
+          <span class="status-bar__kicker">Chips</span>
+          <span class="status-bar__value" id="status-chips">18</span>
+        </p>
+        <p class="status-bar__stat">
+          <span class="status-bar__kicker">Morale</span>
+          <span class="status-bar__value" id="status-morale">—</span>
+        </p>
+      </div>
+      <button type="button" class="map-credit" id="map-credit" aria-haspopup="dialog" aria-controls="sources" title="All data sources">
+        <span class="map-credit__text" id="map-credit-text" aria-live="polite">Map data © OpenStreetMap contributors</span>
+        <span class="map-credit__more">Details</span>
+      </button>
+    </footer>
+    <dialog class="inbox" id="inbox" aria-labelledby="inbox-title">
+      <div class="inbox__panel">
+        <div class="sources__head">
+          <h2 class="sources__name" id="inbox-title" tabindex="-1">Civic inbox</h2>
+          <button type="button" class="dock__icon" data-close="inbox" title="Close inbox" aria-label="Close inbox">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="m8 8 8 8M16 8l-8 8"/>
+            </svg>
+          </button>
+        </div>
+        <p class="sources__lede">Mail for the mayor — emergencies, applications, and the rest of the pile.</p>
+        <div class="inbox__grid">
+          <div class="inbox__list-pane">
+            <p class="inbox__empty" id="inbox-empty">Nothing in, mush. Enjoy the quiet.</p>
+            <ul class="inbox__list" id="inbox-list"></ul>
+          </div>
+          <div class="inbox__detail" id="inbox-detail" hidden></div>
+        </div>
+      </div>
+    </dialog>
     <dialog class="sources" id="sources" aria-labelledby="sources-title">
       <div class="sources__panel">
         <div class="sources__head">

@@ -12,6 +12,7 @@
   },
     "dependencies": {
     "@easeupmush/phraseology": "*",
+    "@easeupmush/shared": "*",
     "three": "^0.170.0"
   },
   "devDependencies": {

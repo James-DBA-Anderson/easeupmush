@@ -1,3 +1,10 @@
+import {
+  captureError,
+  initTelemetry,
+  mountConsentBanner,
+  startReplay,
+  track,
+} from "@easeupmush/shared/telemetry";
 import { Game } from "./game/Game";
 import {
   isLandscape,
@@ -43,6 +50,8 @@ function markTouchShell(on: boolean): void {
 }
 
 disableMobileBrowserZoom();
+initTelemetry("canoe-lake-cleanup", { canvas: true });
+mountConsentBanner();
 
 let game: Game | null = null;
 let booting = false;
@@ -75,6 +84,11 @@ async function syncBoot(): Promise<void> {
       game = new Game();
       game.start();
       (window as unknown as { __game: Game }).__game = game;
+      track("game_loaded");
+      startReplay();
+    } catch (err) {
+      captureError(err, { stage: "boot" });
+      throw err;
     } finally {
       booting = false;
     }

@@ -167,6 +167,9 @@ export class HarbourTraffic {
       obj.rotation.y = h.heading;
       obj.scale.set(sx, Math.min(sx, sz), sz);
       obj.userData.label = h.name;
+      obj.userData.hull = kind;
+      obj.userData.shipName = h.name;
+      obj.userData.naval = kind === "warship" || /^HMS\b/i.test(h.name);
       this.group.add(obj);
       this.moored.push({ obj, hull, beam });
     }
@@ -196,6 +199,9 @@ export class HarbourTraffic {
       const kind = track.kind ?? "boat";
       const obj = cloneHull(proto[kind] ?? proto.boat);
       const duration = track.samples[track.samples.length - 4] || 1;
+      obj.userData.hull = kind;
+      obj.userData.shipName = track.mmsi;
+      obj.userData.naval = kind === "warship";
       this.ais.push({
         obj,
         samples: track.samples,
@@ -210,6 +216,21 @@ export class HarbourTraffic {
 
     mapScene.add(this.group);
     this.update(0);
+  }
+
+  navalShips(): Array<{ obj: THREE.Object3D; name: string; kind: string }> {
+    const out: Array<{ obj: THREE.Object3D; name: string; kind: string }> = [];
+    const take = (obj: THREE.Object3D) => {
+      if (!obj.userData.naval) return;
+      out.push({
+        obj,
+        name: String(obj.userData.shipName ?? obj.userData.label ?? "Naval vessel"),
+        kind: String(obj.userData.hull ?? "warship"),
+      });
+    };
+    for (const m of this.moored) take(m.obj);
+    for (const a of this.ais) take(a.obj);
+    return out;
   }
 
   update(dt: number) {

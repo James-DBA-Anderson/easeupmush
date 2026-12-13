@@ -104,12 +104,10 @@ On Apple Silicon, pull an Ollama image model first (`ollama pull x/flux2-klein:4
 
 ### [Dynamic model gen](tools/dynamic-model-gen/)
 
-Local Meshbench UI for generating and editing 3D game models. Not part of the site build.
+Local Meshbench UI for building, rigging, sculpting, posing, and exporting 3D game models. Not part of the site build.
 
 ```bash
 npm run models          # → http://localhost:5174
-npm run setup:ollama    # once, Ollama + qwen2.5 for AI layouts
-npm run setup:models    # optional Shap-E venv
 ```
 
 ### [Dialogue record](tools/dialogue-record/)

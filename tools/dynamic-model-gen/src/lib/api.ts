@@ -1,104 +1,56 @@
-import type { AlterMode, PromptOptions } from './prompts'
 import type { ModelSpec } from './spec'
 
-export type HealthResponse = {
-  ok: boolean
-  backend?: 'shap-e' | 'ollama' | 'kit'
-  preferred?: string
-  model?: string
-  note?: string
-  shapE?: {
-    ok?: boolean
-    ready?: boolean
-    loading?: boolean
-    error?: string | null
-    device?: string
-  }
-  ollama?: {
-    ok?: boolean
-    model?: string
-    models?: string[]
-    error?: string
-  }
-  error?: string
-}
-
-export type GenerateParams = PromptOptions & {
-  prompt: string
-  negativePrompt?: string
-  seed?: number
-  revise?: boolean
-  currentSpec?: ModelSpec
-  alterMode?: AlterMode
-  targetPartId?: string | null
-  change?: string
-}
-
-export type GenerateProgress = {
-  type: 'progress'
-  message?: string
-  completed?: number
-  total?: number
-}
-
-export type GenerateDone = {
-  type: 'done'
-  format: 'spec' | 'glb'
-  spec?: ModelSpec
-  url?: string
+export type RecentModel = {
   filename: string
-  model: string
-  backend: string
-  seed: number | null
-  prompt: string
+  url: string
+  mtime: number
+  size: number
+  kind: string
 }
 
-export type GenerateEvent = GenerateProgress | GenerateDone | { error: string }
+const RECENT_PIN_KEY = 'meshbench.recent-models'
+const RECENT_PIN_MAX = 12
 
-export async function fetchHealth(): Promise<HealthResponse> {
-  const res = await fetch('/api/health')
-  return (await res.json()) as HealthResponse
+function readPinnedModels(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_PIN_KEY)
+    const parsed = raw ? (JSON.parse(raw) as unknown) : []
+    return Array.isArray(parsed) ? parsed.filter((name): name is string => typeof name === 'string') : []
+  } catch {
+    return []
+  }
 }
 
-export async function generateModel(
-  params: GenerateParams,
-  onEvent: (event: GenerateEvent) => void,
-  signal?: AbortSignal,
-): Promise<GenerateDone> {
-  const res = await fetch('/api/generate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-    signal,
-  })
-
-  if (!res.ok || !res.body) {
-    const text = await res.text()
-    throw new Error(text || `Request failed (${res.status})`)
+export function pinRecentModel(filename: string): void {
+  const name = filename.trim()
+  if (!name) return
+  const next = [name, ...readPinnedModels().filter((item) => item !== name)].slice(0, RECENT_PIN_MAX)
+  try {
+    localStorage.setItem(RECENT_PIN_KEY, JSON.stringify(next))
+  } catch {
+    /* quota / private mode */
   }
+}
 
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-  let donePayload: GenerateDone | undefined
-
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split('\n')
-    buffer = lines.pop() ?? ''
-    for (const line of lines) {
-      if (!line.trim()) continue
-      const event = JSON.parse(line) as GenerateEvent
-      onEvent(event)
-      if ('error' in event && event.error) throw new Error(event.error)
-      if ('type' in event && event.type === 'done') donePayload = event
-    }
+export async function listRecentModels(): Promise<RecentModel[]> {
+  const res = await fetch('/api/models')
+  if (!res.ok) throw new Error('Could not list saved models')
+  const data = (await res.json()) as { files?: RecentModel[] }
+  const files = Array.isArray(data.files) ? data.files : []
+  const byName = new Map(files.map((file) => [file.filename, file]))
+  const ordered: RecentModel[] = []
+  const seen = new Set<string>()
+  for (const name of readPinnedModels()) {
+    const hit = byName.get(name)
+    if (!hit) continue
+    ordered.push(hit)
+    seen.add(name)
   }
-
-  if (!donePayload) throw new Error('Generation finished without a model')
-  return donePayload
+  for (const file of files) {
+    if (seen.has(file.filename)) continue
+    ordered.push(file)
+  }
+  return ordered.slice(0, 16)
 }
 
 export async function saveGlb(filename: string, blob: Blob): Promise<{ url: string; filename: string }> {
@@ -113,6 +65,16 @@ export async function saveGlb(filename: string, blob: Blob): Promise<{ url: stri
       filename,
       glb: btoa(binary),
     }),
+  })
+  if (!res.ok) throw new Error(await res.text())
+  return (await res.json()) as { url: string; filename: string }
+}
+
+export async function saveSpec(filename: string, spec: ModelSpec): Promise<{ url: string; filename: string }> {
+  const res = await fetch('/api/save-spec', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filename, spec }),
   })
   if (!res.ok) throw new Error(await res.text())
   return (await res.json()) as { url: string; filename: string }

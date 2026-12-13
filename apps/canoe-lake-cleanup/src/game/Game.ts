@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { track, watchCanvasContextLost } from "@easeupmush/shared/telemetry";
 import { Player, type Tool } from "./Player";
 import { isMobilePlay } from "./MobileControls";
 import { Swan, setSwanFeederRush } from "./entities/Swan";
@@ -512,6 +513,7 @@ export class Game {
     if (container) {
       container.appendChild(this.renderer.domElement);
     }
+    watchCanvasContextLost(this.renderer.domElement);
     // Level / editor map are N-up with east on the right. A Three.js camera
     // looking down −Z puts +X on the viewer's right, which mirrors east/west
     // when you face north. Flip only the WebGL view so FP matches the map;
@@ -2952,6 +2954,14 @@ export class Game {
 
   private showEndScreen(title: string, blurb: string): void {
     this.dead = true;
+    track("shift_ended", {
+      title,
+      score: this.score,
+      cleaned: this.cleaned,
+      complaints: this.complaints,
+      cleanliness: Math.round(this.cleanliness),
+      missions: this.missionsCompleted,
+    });
     document.exitPointerLock?.();
     const heading = this.gameOverPanel.querySelector("h1");
     if (heading) heading.textContent = title;

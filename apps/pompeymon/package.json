@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@easeupmush/phraseology": "*",
+    "@easeupmush/shared": "*",
     "phaser": "^3.88.2"
   },
   "devDependencies": {

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { track } from "@easeupmush/shared/telemetry";
 import { gameAudio } from "./audio";
 import { Bunsterstons } from "./Bunsterstons";
 import { CameraRig } from "./CameraRig";
@@ -230,6 +231,7 @@ export class Game {
     this.won = true;
     const who = characterDisplayName(characterForLevel(this.levelNum));
     const congrats = isLevel2(this.level);
+    track("level_cleared", { level: this.levelNum, character: who, final: congrats });
     this.winEl.classList.toggle("congrats", congrats);
 
     if (congrats) {

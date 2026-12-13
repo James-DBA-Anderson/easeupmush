@@ -167,4 +167,14 @@ export const TOWN_VIEWS: TownView[] = [
     from: 232,
     look: 2,
   },
+  {
+    id: "portsbridge",
+    name: "Portsbridge",
+    lat: 50.8368,
+    lon: -1.0782,
+    dist: 260,
+    height: 72,
+    from: 188,
+    look: 4,
+  },
 ];

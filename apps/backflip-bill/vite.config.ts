@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import { isFilthyName } from "./src/game/profanity";
+import { telemetryVitePlugin } from "../../scripts/telemetry-vite.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const base = process.env.GAME_BASE ?? "./";
@@ -195,7 +196,7 @@ function tuningSavePlugin(): Plugin {
 
 export default defineConfig({
   base,
-  plugins: [tuningSavePlugin(), scoresPlugin()],
+  plugins: [tuningSavePlugin(), scoresPlugin(), telemetryVitePlugin()],
   resolve: {
     alias: {
       "@easeupmush/shared/dialogue": resolve(root, "../../shared/dialogue.ts"),

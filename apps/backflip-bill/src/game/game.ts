@@ -1,3 +1,4 @@
+import { captureError, track } from "@easeupmush/shared/telemetry";
 import { ambienceOf, Sfx } from "./audio";
 import {
   Bill,
@@ -1138,6 +1139,10 @@ export class Game {
 
   private showResults(): void {
     this.gameOver = true;
+    track("run_ended", {
+      score: this.score,
+      levels: this.jumps.length,
+    });
     this.viewingBoard = false;
     this.resultsReadyT = 0.7;
     this.resultsListEl.replaceChildren(
@@ -1311,6 +1316,7 @@ export class Game {
     this.resultsSaveEl.disabled = true;
     try {
       const entries = await submitScore(name, this.score, this.runStats());
+      track("score_submitted", { score: this.score });
       rememberName(name);
       this.scoreSaved = true;
       this.boardEntries = entries;
@@ -1319,6 +1325,10 @@ export class Game {
       this.resultsNameStatus.textContent = "On the board.";
       this.paintBoard(entries, name);
     } catch (err) {
+      if (!(err instanceof Error && err.message === FILTH_MESSAGE)) {
+        captureError(err, { stage: "submit_score" });
+      }
+      track("score_submit_failed");
       this.resultsSaveEl.disabled = false;
       this.resultsNameStatus.hidden = false;
       this.resultsNameStatus.textContent =

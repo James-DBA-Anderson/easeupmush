@@ -1,3 +1,10 @@
+import {
+  captureError,
+  initTelemetry,
+  mountConsentBanner,
+  startReplay,
+  track,
+} from "@easeupmush/shared/telemetry";
 import { askJim, greetJim, initialChat, peekJim, saveCard, type ChatState } from "./chat";
 import { createJim, drawJim, SRC_H, SRC_W, type JimAnim } from "./jim";
 import { MAX_USER_CHARS } from "./prompt";
@@ -28,6 +35,10 @@ let start = performance.now();
 let pollTimer = 0;
 
 input.maxLength = MAX_USER_CHARS;
+initTelemetry("pompey-jim", { canvas: false });
+mountConsentBanner();
+track("game_loaded");
+startReplay();
 paintText(state);
 resize();
 requestAnimationFrame(frame);
@@ -54,8 +65,11 @@ async function send(text: string): Promise<void> {
   state = { ...state, lastUser: text, mood: state.reading ? "read" : "think" };
   paintText(state);
   try {
+    track("jim_chat_sent", { chars: text.length });
     state = await askJim(state, text);
-  } catch {
+  } catch (err) {
+    captureError(err, { stage: "jim_chat" });
+    track("jim_chat_failed");
     state = {
       ...state,
       lastJim: "Hang on mush, line's gone. Say it again.",

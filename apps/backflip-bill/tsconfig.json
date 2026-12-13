@@ -20,7 +20,8 @@
     "resolveJsonModule": true,
     "baseUrl": ".",
     "paths": {
-      "@easeupmush/shared/dialogue": ["../../shared/dialogue.ts"]
+      "@easeupmush/shared/dialogue": ["../../shared/dialogue.ts"],
+      "@easeupmush/shared/telemetry": ["../../shared/telemetry.ts"]
     }
   },
   "include": ["src"]

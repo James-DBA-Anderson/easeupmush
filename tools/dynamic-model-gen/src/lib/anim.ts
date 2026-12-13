@@ -6,10 +6,24 @@ export type AnimPoseMesh = {
   positions: Float32Array
 }
 
+export type JointPose = {
+  id: string
+  quaternion: [number, number, number, number]
+  position?: [number, number, number]
+  scale?: [number, number, number]
+}
+
+export type SkeletalKey = {
+  id: string
+  time: number
+  joints: JointPose[]
+}
+
 export type AnimKey = {
   id: string
   time: number
   meshes: AnimPoseMesh[]
+  joints?: JointPose[]
 }
 
 export type ClipInfo = {
@@ -34,6 +48,22 @@ export function clipDuration(keys: { time: number }[], playhead = 0): number {
   return max
 }
 
+export function lerpJoints(a: JointPose[], b: JointPose[], t: number): JointPose[] {
+  const u = Math.min(1, Math.max(0, t))
+  const other = new Map(b.map((joint) => [joint.id, joint]))
+  return a.map((joint) => {
+    const match = other.get(joint.id)
+    if (!match) return joint
+    return {
+      id: joint.id,
+      quaternion: slerp4(joint.quaternion, match.quaternion, u),
+      position:
+        joint.position && match.position ? lerp3(joint.position, match.position, u) : joint.position,
+      scale: joint.scale && match.scale ? lerp3(joint.scale, match.scale, u) : joint.scale,
+    }
+  })
+}
+
 export function lerpPose(a: AnimPoseMesh, b: AnimPoseMesh, t: number): AnimPoseMesh {
   const u = Math.min(1, Math.max(0, t))
   const positions =
@@ -51,7 +81,7 @@ export function lerpPose(a: AnimPoseMesh, b: AnimPoseMesh, t: number): AnimPoseM
   }
 }
 
-function lerp3(a: [number, number, number], b: [number, number, number], t: number): [number, number, number] {
+export function lerp3(a: [number, number, number], b: [number, number, number], t: number): [number, number, number] {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
 
@@ -61,7 +91,7 @@ function lerpFloats(a: Float32Array, b: Float32Array, t: number): Float32Array {
   return out
 }
 
-function slerp4(
+export function slerp4(
   a: [number, number, number, number],
   b: [number, number, number, number],
   t: number,

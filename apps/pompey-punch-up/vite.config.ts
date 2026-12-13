@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import { debugArenaPlugin } from "./vite.debug-plugin";
 import { appVersionPlugin } from "../../scripts/app-version.mjs";
+import { telemetryVitePlugin } from "../../scripts/telemetry-vite.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 
@@ -13,7 +14,7 @@ const underSite = base.includes("/games/");
 /** Static standalone site — relative asset paths work on any host/path. */
 export default defineConfig({
   base,
-  plugins: [appVersionPlugin(), debugArenaPlugin()],
+  plugins: [appVersionPlugin(), debugArenaPlugin(), telemetryVitePlugin()],
   server: {
     port: 5299,
     strictPort: true,

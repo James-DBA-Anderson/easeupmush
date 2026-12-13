@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { captureError, startReplay, track } from "@easeupmush/shared/telemetry";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from "three-mesh-bvh";
@@ -15,9 +16,31 @@ import { addBarrierKit } from "./barriers";
 import { addFurnitureKit } from "./furniture";
 import { addPlaces } from "./places";
 import { TOWN_VIEWS, type TownView } from "./views";
-import { CityBuilder, type BuilderTool } from "./builder";
-import { osmLocal } from "./geo";
+import { CityBuilder, EMPTY_GROUNDS, moraleMood, type BuilderTool } from "./builder";
+import { MilitiaForce } from "./militia";
+import {
+  osmLocal,
+  inPortsea,
+  PORTSEA_SOUTH,
+  PORTSEA_WEST,
+  PORTSEA_NORTH,
+  PORTSEA_EAST,
+  PORTSEA_CENTER_LAT,
+  PORTSEA_CENTER_LON,
+} from "./geo";
 import { DATA_SOURCES, sourceRow, type SourceUse } from "./sources";
+import { RoadTraffic } from "./traffic";
+import { MayorInbox } from "./inbox";
+import {
+  RaidBattle,
+  firstRaidDay,
+  followingRaidDay,
+} from "./battle";
+import { DefenceTree } from "./defence";
+import { SortieBoard, WEIGHTS, type StrikeId, type StrikeWeight } from "./sortie";
+import { CovertBoard, type CovertId, type CovertOp } from "./covert";
+import { TrainingBoard, type CourseId } from "./training";
+import { DiplomacyBoard, type DiploAct, type DiploReport, type NeighbourId } from "./diplomacy";
 
 const TERRAIN_RANGE_CHUNK = 16 * 1024 * 1024;
 const BARRIER_VIEW = 340;
@@ -38,6 +61,8 @@ const NAV_ORBIT_TOUCH_DOLLY_PAN = 5;
 const CAM_CLEAR = 18;
 const CAM_MIN_DIST = 18;
 const CAM_MAX_TILT = Math.PI * 0.46;
+const START_MONEY = 50_000_000;
+const DAY_SECONDS = 8;
 
 type OrbitNav = OrbitControls & {
   _state: number;
@@ -67,6 +92,7 @@ type MapFilters = {
   vegetation: boolean;
   ships: boolean;
   power: boolean;
+  militia: boolean;
   roadLabels: boolean;
   buildingLabels: boolean;
   areaLabels: boolean;
@@ -351,6 +377,10 @@ export class Game {
   private viewIndex = 0;
   private mapOpen = false;
   private layersOpen = false;
+  private peopleOpen = false;
+  private defenceOpen = false;
+  private offenceOpen = false;
+  private diplomacyOpen = false;
   private hintEl = document.querySelector(".map-filters__hint");
   private bootEl = document.getElementById("boot");
   private bootStatus = document.getElementById("boot-status");
@@ -360,12 +390,28 @@ export class Game {
   private titleFill = document.getElementById("title-bar-fill");
   private titleLoad = document.getElementById("title-load");
   private wantPlay = false;
+  private playMode: "explore" | "plan" | null = null;
   private loadReady = false;
   private loadFailed = false;
   private playing = false;
+  private paused = false;
+  private simDay = 1;
+  private simMoney = START_MONEY;
+  private simDayAcc = 0;
+  private dayEl = document.getElementById("status-day");
+  private moneyEl = document.getElementById("status-money");
+  private peopleEl = document.getElementById("status-people");
+  private militiaEl = document.getElementById("status-militia");
+  private moraleEl = document.getElementById("status-morale");
+  private peopleMoraleWord = document.getElementById("people-morale-word");
+  private peopleMoraleScore = document.getElementById("people-morale-score");
+  private peopleMoraleFill = document.getElementById("people-morale-fill");
+  private simPeople = 0;
+  private simMilitia = 0;
+  private simMorale = 0;
   private loopStarted = false;
   private mapHint =
-    "Drag to pan · scroll zooms to cursor · right-drag to tilt · double-click to close in · T aerial · [ ] viewpoints · M map · B layers · WASD to move · Q/E height";
+    "Drag to pan · scroll zooms to cursor · right-drag to tilt · double-click to close in · T aerial · [ ] viewpoints · M map · P people · F defence · O offence · N diplomacy · B layers · Space pause · WASD to move · Q/E height";
   private aerialHeight = 8000;
   private driveHint = "WASD to drive · Space brake · Shift boot it · Esc back to the map";
   private mapRoot = new THREE.Group();
@@ -423,7 +469,20 @@ export class Game {
   private furnitureKit: THREE.Object3D | null = null;
   private landmarks: THREE.Object3D | null = null;
   private trains: RailTraffic | null = null;
+  private traffic: RoadTraffic | null = null;
+  private inbox = new MayorInbox();
+  private defence = new DefenceTree();
+  private sorties = new SortieBoard();
+  private ops = new CovertBoard();
+  private training = new TrainingBoard();
+  private diplo = new DiplomacyBoard();
+  private raid = new RaidBattle();
+  private battling = false;
+  private nextRaidDay = firstRaidDay();
+  private raidWave = 0;
+  private moraleShift = 0;
   private builder: CityBuilder | null = null;
+  private militia: MilitiaForce | null = null;
   private lookBounds = new THREE.Box3();
   private lookReady = false;
   private mapSpanX = 0;
@@ -436,6 +495,7 @@ export class Game {
     vegetation: true,
     ships: true,
     power: true,
+    militia: true,
     roadLabels: false,
     buildingLabels: false,
     areaLabels: false,
@@ -499,6 +559,61 @@ export class Game {
     };
     this.controls.enabled = false;
     this.bindMapPan();
+    this.raid.onStand = () => this.endRaid();
+    this.defence.board = this.sorties;
+    this.defence.ops = this.ops;
+    this.defence.training = this.training;
+    this.defence.roster = () => this.militia?.count ?? this.simMilitia + this.outCount();
+    this.defence.grounds = () => {
+      if (!this.builder) return EMPTY_GROUNDS;
+      const sw = osmLocal(PORTSEA_SOUTH, PORTSEA_WEST);
+      const ne = osmLocal(PORTSEA_NORTH, PORTSEA_EAST);
+      return this.builder.groundsInRect(sw.x, sw.y, ne.x, ne.y);
+    };
+    this.defence.onChange = () => this.syncStatusBar();
+    this.defence.bind({
+      purse: () => this.simMoney,
+      spend: (n) => {
+        if (this.simMoney < n) return false;
+        this.simMoney -= n;
+        this.syncStatusBar();
+        return true;
+      },
+      morale: () => this.simMorale,
+      day: () => this.simDay,
+      scavenge: (result) => {
+        this.moraleShift += result.morale;
+        this.refreshCensus();
+        this.syncStatusBar();
+        if (result.title) {
+          this.inbox.pushNotice({
+            kind: result.forced || (result.got === 0 && result.morale < 0) ? "complaint" : "briefing",
+            day: this.simDay,
+            from: result.forced ? "Residents, island-wide" : "Militia, Dockyard",
+            title: result.title,
+            body: result.body,
+          });
+        }
+      },
+      strike: (id, weight) => this.launchStrike(id, weight),
+      covert: (id) => this.launchCovert(id),
+      train: (id) => this.launchTrain(id),
+    });
+    this.diplo.wrecks = (id) => this.ops.wrecks(id);
+    this.diplo.onChange = () => this.syncStatusBar();
+    this.diplo.bind({
+      purse: () => this.simMoney,
+      spend: (n) => {
+        if (this.simMoney < n) return false;
+        this.simMoney -= n;
+        this.syncStatusBar();
+        return true;
+      },
+      morale: () => this.simMorale,
+      day: () => this.simDay,
+      wrecks: (id) => this.ops.wrecks(id),
+      act: (id, act) => this.launchDiplo(id, act),
+    });
 
     this.scene.add(new THREE.AmbientLight(0xfff6ea, 0.32));
     this.scene.add(new THREE.HemisphereLight(0xd4e7f7, 0x9a8b6a, 0.9));
@@ -692,6 +807,7 @@ export class Game {
       this.setBoot("Street kit…", 0.94);
       await this.placeFurnitureKit(loader);
       await this.placeTrains(loader, labels);
+      await this.placeTraffic();
 
       this.buildLabels(labels);
       this.applyFilters();
@@ -708,9 +824,12 @@ export class Game {
       this.controls.update();
       this.clampLookAt();
       this.loadReady = true;
-      this.enterMap();
+      track("game_loaded", { terrain_bytes: gltf ? 1 : 0 });
+      this.enterIfReady();
     } catch (e) {
       console.error("Failed to load terrain:", e);
+      captureError(e, { stage: "terrain_load" });
+      track("terrain_load_failed");
       this.loadFailed = true;
       this.setBoot("Couldn't load the map, mush. Refresh.", 0);
       if (this.bootEl) this.bootEl.setAttribute("aria-busy", "false");
@@ -748,15 +867,29 @@ export class Game {
 
   private bindTitle() {
     document.getElementById("title-explore")?.addEventListener("click", () => {
-      this.enterMap();
+      this.enterMode("explore");
     });
     document.getElementById("title-plan")?.addEventListener("click", () => {
-      const note = document.getElementById("title-soon-note");
-      if (note) {
-        note.hidden = false;
-        note.textContent = "The planning office isn't open yet. Explore the map for now.";
-      }
+      this.showBriefing();
     });
+    document.getElementById("title-take-office")?.addEventListener("click", () => {
+      this.enterMode("plan");
+    });
+  }
+
+  private showBriefing() {
+    const title = this.titleEl;
+    const briefing = document.getElementById("title-briefing");
+    const menu = document.getElementById("title-menu");
+    if (!title || !briefing || !menu) {
+      this.enterMode("plan");
+      return;
+    }
+    menu.hidden = true;
+    briefing.hidden = false;
+    title.classList.add("is-briefing");
+    title.setAttribute("aria-labelledby", "briefing-title");
+    document.getElementById("briefing-title")?.focus();
   }
 
   private setBoot(label: string, amount: number) {
@@ -784,7 +917,8 @@ export class Game {
     this.bootEl?.setAttribute("aria-busy", this.loadFailed ? "false" : "true");
   }
 
-  private enterMap() {
+  private enterMode(mode: "explore" | "plan") {
+    this.playMode = mode;
     this.wantPlay = true;
     this.hideTitle();
     this.enterIfReady();
@@ -802,10 +936,397 @@ export class Game {
     }
     if (this.playing) return;
     this.playing = true;
+    track("run_started", { mode: this.playMode });
+    startReplay();
     this.controls.enabled = true;
+    this.applyPlayMode();
     this.hideBoot();
     this.beginLoop();
     this.canvas.focus();
+  }
+
+  private applyPlayMode() {
+    const plan = this.playMode === "plan";
+    document.body.classList.toggle("is-plan", plan);
+    document.body.classList.toggle("is-explore", !plan);
+    this.setLookBounds();
+    this.applyZoomLimit();
+    this.clearMapClip();
+    this.fillViewSelect();
+    this.refreshCensus();
+    this.syncStatusBar();
+    this.applyFilters();
+    this.aerialHeight = plan ? this.fitHeight() : TOWN_VIEWS[0].height || 8000;
+    if (plan) {
+      this.inbox.start();
+      this.defence.reset();
+      this.sorties.reset();
+      this.ops.reset();
+      this.training.reset();
+      this.diplo.reset();
+      this.nextRaidDay = firstRaidDay();
+      this.raidWave = 0;
+      this.moraleShift = 0;
+      this.setPaused(false);
+    }
+    this.snapAerial();
+  }
+
+  private tickSim(dt: number) {
+    if (this.playMode !== "plan" || !this.playing || this.battling || this.paused) return;
+    this.simDayAcc += dt;
+    if (this.simDayAcc < DAY_SECONDS) return;
+    const steps = Math.floor(this.simDayAcc / DAY_SECONDS);
+    this.simDayAcc -= steps * DAY_SECONDS;
+    for (let i = 0; i < steps; i++) {
+      this.simDay += 1;
+      this.inbox.onDay(this.simDay);
+      if (this.sorties.dueOn(this.simDay)) this.finishStrike();
+      if (this.ops.dueOn(this.simDay)) this.finishCovert();
+      if (this.training.dueOn(this.simDay)) this.finishTrain();
+      for (const note of this.diplo.onDay(this.simDay)) {
+        this.moraleShift += note.morale;
+        if (note.rush) this.nextRaidDay = Math.min(this.nextRaidDay, this.simDay + 2);
+        this.postDiplo(note);
+      }
+      if (this.simDay >= this.nextRaidDay) {
+        this.beginRaid();
+        break;
+      }
+    }
+    this.syncStatusBar();
+  }
+
+  private beginRaid() {
+    if (this.battling || !this.mapScene || this.playMode !== "plan") return;
+    const faction = this.diplo.nextRaider(this.raidWave, this.simDay);
+    if (!faction) {
+      this.nextRaidDay = followingRaidDay(this.simDay);
+      return;
+    }
+    this.battling = true;
+    this.inbox.close();
+    if (this.driving) this.setDriving(false);
+    this.setMapOpen(false);
+    this.setLayersOpen(false);
+    this.setPeopleOpen(false);
+    this.setDefenceOpen(false);
+    this.setOffenceOpen(false);
+    this.setDiplomacyOpen(false);
+    this.builder?.setOverlay("none");
+    const jammed = faction.jams || this.raidWave >= 2;
+    const drones = this.defence.wave(jammed);
+    this.raid.begin(
+      this.mapScene,
+      (x, z) => this.sampleGround(x, z),
+      faction,
+      this.simDay,
+      this.simMilitia,
+      (x, z, radius, limit) => this.builder?.ruinNear(x, z, radius, limit) ?? [],
+      drones,
+      this.training.quality() + Math.round(this.training.close() * 140),
+    );
+    this.militia?.setVisible(true);
+    this.snapView(faction.view);
+  }
+
+  private endRaid() {
+    const report = this.raid.report;
+    this.raid.standDown();
+    this.battling = false;
+    this.nextRaidDay = followingRaidDay(this.simDay);
+    this.raidWave += 1;
+    if (report) {
+      this.militia?.applyLosses(report.lost);
+      this.simMilitia = this.militia?.count ?? Math.max(0, this.simMilitia - report.lost);
+      this.defence.attrition(report.outcome === "hold" ? 0.05 : report.outcome === "scar" ? 0.14 : 0.3);
+      this.moraleShift += report.morale;
+      this.simMoney = Math.max(0, this.simMoney - report.purse);
+      this.inbox.pushNotice({
+        kind: "emergency",
+        day: this.simDay,
+        from: report.faction.from,
+        title: report.title,
+        body: report.body,
+        view: report.faction.viewId,
+      });
+    }
+    this.refreshCensus();
+    this.syncStatusBar();
+    this.applyFilters();
+    this.canvas.focus();
+  }
+
+  private launchStrike(id: StrikeId, weight: StrikeWeight) {
+    if (this.battling || this.playMode !== "plan") return;
+    const roster = this.militia?.count ?? this.simMilitia + this.outCount();
+    const plan = this.sorties.plan(
+      id,
+      weight,
+      roster,
+      this.simDay,
+      this.ops.away,
+      this.ops.wrecks(id),
+      this.training.away,
+    );
+    if (!plan || plan.blocked) return;
+    const kit = this.defence.detach(plan.kitShare);
+    const job = this.sorties.launch(plan, kit, this.simDay);
+    if (!job) {
+      this.defence.attach(kit, 0, false);
+      return;
+    }
+    this.noteBetrayal(id);
+    this.refreshCensus();
+    this.syncStatusBar();
+    this.defence.sync();
+    this.inbox.pushNotice({
+      kind: "briefing",
+      day: this.simDay,
+      from: job.target.from,
+      title: `${WEIGHTS[weight].label} off to ${job.target.name}`,
+      body: `${job.sent.toLocaleString("en-GB")} gone ${job.target.water ? "over the water" : "up the cut"} to ${job.target.where}. ${
+        job.kit.count ? `${job.kit.count} birds with them.` : "Went light."
+      } Back day ${job.due}. Don't send another party till they're in.`,
+      view: job.target.view.id,
+    });
+    this.snapView(job.target.view);
+  }
+
+  private finishStrike() {
+    const job = this.sorties.job;
+    if (!job) return;
+    const report = this.sorties.finish(this.simDay, this.ops.wrecks(job.target.id), this.training.gradeForStrike());
+    if (!report) return;
+    this.defence.attach(job.kit, report.kitFrac, job.target.jams);
+    this.militia?.applyLosses(report.lost);
+    this.moraleShift += report.morale;
+    this.simMoney += report.loot;
+    this.inbox.pushNotice({
+      kind: report.outcome === "break" ? "emergency" : "briefing",
+      day: this.simDay,
+      from: report.target.from,
+      title: report.title,
+      body: report.body,
+      view: report.target.view.id,
+    });
+    this.refreshCensus();
+    this.syncStatusBar();
+    this.defence.sync();
+  }
+
+  private launchCovert(id: CovertId) {
+    if (this.battling || this.playMode !== "plan") return;
+    const roster = this.militia?.count ?? this.simMilitia + this.outCount();
+    const home = Math.max(0, roster - this.outCount());
+    const preview = this.ops.preview(id, this.defence.kitLens(home));
+    if (!preview || preview.blocked) return;
+    const kit = this.defence.takeNeed(preview.op.need);
+    if (preview.op.need.drones && kit.count < preview.op.need.drones) {
+      this.defence.attach(kit, 0, false);
+      return;
+    }
+    const job = this.ops.launch(preview.op, kit, preview.chance, this.simDay);
+    if (!job) {
+      this.defence.attach(kit, 0, false);
+      return;
+    }
+    this.noteBetrayal(preview.op.target);
+    this.refreshCensus();
+    this.syncStatusBar();
+    this.defence.sync();
+    this.inbox.pushNotice({
+      kind: "briefing",
+      day: this.simDay,
+      from: job.op.from,
+      title: `${job.op.name} is out`,
+      body: `${job.people} gone quiet to ${job.op.where}. ${job.kit.count ? `${job.kit.count} birds with them.` : "On foot."} Chance is ${Math.round(job.chance * 100)}%. Back day ${job.due}.`,
+      view: job.op.view.id,
+    });
+    this.snapView(job.op.view);
+  }
+
+  private finishCovert() {
+    const job = this.ops.job;
+    if (!job) return;
+    const hit = this.ops.roll(this.simDay);
+    const wrecked = hit ? this.wreckCovert(job.op) : [];
+    const report = this.ops.finish(this.simDay, wrecked.map((w) => w.name), hit);
+    if (!report) return;
+    this.defence.attach(job.kit, report.kitFrac, false);
+    this.militia?.applyLosses(report.lost);
+    this.moraleShift += report.morale;
+    this.inbox.pushNotice({
+      kind: report.hit ? "briefing" : "emergency",
+      day: this.simDay,
+      from: report.op.from,
+      title: report.title,
+      body: report.body,
+      view: report.op.view.id,
+    });
+    this.refreshCensus();
+    this.syncStatusBar();
+    this.defence.sync();
+    if (report.hit && wrecked[0]) this.snapView(report.op.view);
+  }
+
+  private wreckCovert(op: CovertOp) {
+    const p = osmLocal(op.lat, op.lon);
+    return this.builder?.ruinKey(p.x, p.y, 120) ?? [];
+  }
+
+  private launchDiplo(id: NeighbourId, act: DiploAct) {
+    if (this.battling || this.playMode !== "plan") return;
+    const preview = this.diplo.preview(id, act);
+    if (!preview || preview.blocked) return;
+    if (preview.cost > 0) {
+      if (this.simMoney < preview.cost) return;
+      this.simMoney -= preview.cost;
+    }
+    const report = this.diplo.apply(id, act, this.simDay);
+    if (!report) {
+      this.simMoney += preview.cost;
+      return;
+    }
+    this.applyDiplo(report);
+  }
+
+  private noteBetrayal(id: StrikeId) {
+    const report = this.diplo.betray(id, this.simDay);
+    if (report) this.applyDiplo(report);
+  }
+
+  private postDiplo(report: DiploReport) {
+    this.inbox.pushNotice({
+      kind: report.stance === "war" || report.rush ? "emergency" : "briefing",
+      day: this.simDay,
+      from: report.neighbour.from,
+      title: report.title,
+      body: report.body,
+      view: report.view,
+    });
+  }
+
+  private applyDiplo(report: DiploReport) {
+    this.moraleShift += report.morale;
+    if (report.chips) this.defence.chips += report.chips;
+    if (report.rush) this.nextRaidDay = Math.min(this.nextRaidDay, this.simDay + 2);
+    this.postDiplo(report);
+    this.refreshCensus();
+    this.syncStatusBar();
+    this.defence.sync();
+    this.diplo.sync();
+    const view = this.playViews().find((v) => v.id === report.view) ?? TOWN_VIEWS.find((v) => v.id === report.view);
+    if (view) this.snapView(view);
+  }
+
+  private launchTrain(id: CourseId) {
+    if (this.battling || this.playMode !== "plan") return;
+    const roster = this.militia?.count ?? this.simMilitia + this.outCount();
+    const home = Math.max(0, roster - this.outCount());
+    const preview = this.training.preview(id, this.defence.trainLens(home));
+    if (!preview || preview.blocked) return;
+    if (this.simMoney < preview.course.cost) return;
+    this.simMoney -= preview.course.cost;
+    const job = this.training.launch(id, this.simDay);
+    if (!job) {
+      this.simMoney += preview.course.cost;
+      return;
+    }
+    this.refreshCensus();
+    this.syncStatusBar();
+    this.defence.sync();
+    this.inbox.pushNotice({
+      kind: "briefing",
+      day: this.simDay,
+      from: "Militia, Dockyard",
+      title: `${job.course.name} is on`,
+      body: `${job.people} gone on ${job.course.name.toLowerCase()} for ${job.course.days} day${job.course.days === 1 ? "" : "s"}. Back day ${job.due}. They'll come back harder, not more of them.`,
+      view: "dockyard",
+    });
+  }
+
+  private finishTrain() {
+    const report = this.training.finish(this.simDay);
+    if (!report) return;
+    this.inbox.pushNotice({
+      kind: "briefing",
+      day: this.simDay,
+      from: "Militia, Dockyard",
+      title: report.title,
+      body: report.body,
+      view: "dockyard",
+    });
+    this.refreshCensus();
+    this.syncStatusBar();
+    this.defence.sync();
+  }
+
+  private outCount() {
+    return this.sorties.away + this.ops.away + this.training.away;
+  }
+
+  private refreshCensus() {
+    if (!this.builder) return;
+    const sw = osmLocal(PORTSEA_SOUTH, PORTSEA_WEST);
+    const ne = osmLocal(PORTSEA_NORTH, PORTSEA_EAST);
+    this.simPeople = this.builder.peopleInRect(sw.x, sw.y, ne.x, ne.y);
+    const mood = this.builder.moraleInRect(sw.x, sw.y, ne.x, ne.y);
+    this.simMorale = mood
+      ? Math.max(1, Math.min(99, mood + this.moraleShift))
+      : 0;
+    const roster = this.militia?.count ?? 0;
+    this.simMilitia = Math.max(0, roster - this.outCount());
+  }
+
+  private syncStatusBar() {
+    if (this.dayEl) this.dayEl.textContent = String(this.simDay);
+    if (this.moneyEl) {
+      this.moneyEl.textContent = new Intl.NumberFormat("en-GB", {
+        style: "currency",
+        currency: "GBP",
+        maximumFractionDigits: 0,
+      }).format(this.simMoney);
+    }
+    if (this.peopleEl) {
+      this.peopleEl.textContent = this.simPeople
+        ? this.simPeople.toLocaleString("en-GB")
+        : "—";
+    }
+    if (this.militiaEl) {
+      const grade = this.training.quality() > 8 ? this.training.grade().toLowerCase() : "";
+      if (!this.simMilitia && !this.outCount()) {
+        this.militiaEl.textContent = "—";
+      } else if (this.outCount()) {
+        this.militiaEl.textContent = `${this.simMilitia.toLocaleString("en-GB")} · ${this.outCount().toLocaleString("en-GB")} out${grade ? ` · ${grade}` : ""}`;
+      } else if (grade) {
+        this.militiaEl.textContent = `${this.simMilitia.toLocaleString("en-GB")} · ${grade}`;
+      } else {
+        this.militiaEl.textContent = this.simMilitia.toLocaleString("en-GB");
+      }
+    }
+    const mood = this.simMorale ? moraleMood(this.simMorale) : null;
+    const tones: Array<"good" | "ok" | "warn" | "bad"> = ["good", "ok", "warn", "bad"];
+    const paintTone = (el: HTMLElement | null, tone: string | null) => {
+      if (!el) return;
+      for (const t of tones) el.classList.toggle(`is-${t}`, t === tone);
+    };
+    if (this.moraleEl) {
+      this.moraleEl.textContent = mood ? `${mood.word} · ${this.simMorale}` : "—";
+      paintTone(this.moraleEl, mood?.tone ?? null);
+    }
+    if (this.peopleMoraleWord) {
+      this.peopleMoraleWord.textContent = mood?.word ?? "—";
+      paintTone(this.peopleMoraleWord, mood?.tone ?? null);
+    }
+    if (this.peopleMoraleScore) {
+      this.peopleMoraleScore.textContent = this.simMorale ? String(this.simMorale) : "—";
+      paintTone(this.peopleMoraleScore, mood?.tone ?? null);
+    }
+    if (this.peopleMoraleFill) {
+      this.peopleMoraleFill.style.width = this.simMorale ? `${this.simMorale}%` : "0%";
+      paintTone(this.peopleMoraleFill, mood?.tone ?? null);
+    }
   }
 
   private hideBoot() {
@@ -853,8 +1374,24 @@ export class Game {
       this.tickCamPad(dt);
       this.syncTerrainLimits();
     }
-    this.harbour?.update(dt);
-    this.trains?.update(dt);
+    if (!this.paused) {
+      this.harbour?.update(dt);
+      this.trains?.update(dt);
+      this.tickSim(dt);
+      this.raid.update(dt);
+      if (this.traffic && this.mapScene) {
+        const look = this.driving && this.motor ? this.motor.position : this.controls.target;
+        this.labelScratch.copy(look);
+        this.mapScene.worldToLocal(this.labelScratch);
+        this.traffic.update(
+          dt,
+          this.labelScratch.x,
+          this.labelScratch.z,
+          this.camera.position.distanceTo(this.controls.target),
+          this.filters.roads,
+        );
+      }
+    }
     if (!this.driving) this.controls.update();
     if (!this.driving) {
       this.liftCameraOffTerrain();
@@ -935,7 +1472,7 @@ export class Game {
   }
 
   private updateFly(dt: number) {
-    if (this.driving) return;
+    if (this.driving || this.battling) return;
     const k = this.keys;
     const dx = Number(k.d || k.ArrowRight) - Number(k.a || k.ArrowLeft);
     const dz = Number(k.s || k.ArrowDown) - Number(k.w || k.ArrowUp);
@@ -996,6 +1533,33 @@ export class Game {
           e.preventDefault();
           return;
         }
+        if (this.inbox.open) {
+          this.inbox.close();
+          e.preventDefault();
+          return;
+        }
+        if (this.battling) {
+          if (this.raid.resolved) this.endRaid();
+          e.preventDefault();
+          return;
+        }
+      }
+      if (e.code === "Space" && !e.repeat && this.playMode === "plan" && !this.driving) {
+        const sourcesOpen = (document.getElementById("sources") as HTMLDialogElement | null)?.open;
+        if (!this.inbox.open && !sourcesOpen) {
+          this.setPaused(!this.paused);
+          e.preventDefault();
+          return;
+        }
+      }
+      if (this.battling) {
+        e.preventDefault();
+        return;
+      }
+      if (e.code === "KeyI" && !e.repeat && this.playMode === "plan") {
+        this.inbox.toggle();
+        e.preventDefault();
+        return;
       }
       if (e.code === "Escape" && this.driving) {
         this.setDriving(false);
@@ -1005,23 +1569,55 @@ export class Game {
       if (e.code === "Escape" && this.builder?.active) {
         if (this.builder.tool !== "query") {
           this.builder.setTool("query");
-          if (!this.layersOpen) this.setPlanning(false);
+          if (!this.layersOpen && !this.peopleOpen && !this.defenceOpen && !this.offenceOpen && !this.diplomacyOpen) this.setPlanning(false);
         } else if (this.layersOpen) {
           this.setLayersOpen(false);
+        } else if (this.peopleOpen) {
+          this.setPeopleOpen(false);
+        } else if (this.defenceOpen) {
+          this.setDefenceOpen(false);
+        } else if (this.offenceOpen) {
+          this.setOffenceOpen(false);
+        } else if (this.diplomacyOpen) {
+          this.setDiplomacyOpen(false);
         } else if (this.mapOpen) {
           this.setMapOpen(false);
         }
         e.preventDefault();
         return;
       }
-      if (e.code === "Escape" && (this.layersOpen || this.mapOpen) && !this.driving) {
+      if (e.code === "Escape" && (this.layersOpen || this.peopleOpen || this.defenceOpen || this.offenceOpen || this.diplomacyOpen || this.mapOpen) && !this.driving) {
         if (this.layersOpen) this.setLayersOpen(false);
+        else if (this.peopleOpen) this.setPeopleOpen(false);
+        else if (this.defenceOpen) this.setDefenceOpen(false);
+        else if (this.offenceOpen) this.setOffenceOpen(false);
+        else if (this.diplomacyOpen) this.setDiplomacyOpen(false);
         else this.setMapOpen(false);
         e.preventDefault();
         return;
       }
       if (e.code === "KeyM" && !e.repeat) {
         this.setMapOpen(!this.mapOpen);
+        e.preventDefault();
+        return;
+      }
+      if (e.code === "KeyP" && !e.repeat && this.playMode === "plan") {
+        this.setPeopleOpen(!this.peopleOpen);
+        e.preventDefault();
+        return;
+      }
+      if (e.code === "KeyF" && !e.repeat && this.playMode === "plan") {
+        this.setDefenceOpen(!this.defenceOpen);
+        e.preventDefault();
+        return;
+      }
+      if (e.code === "KeyO" && !e.repeat && this.playMode === "plan") {
+        this.setOffenceOpen(!this.offenceOpen);
+        e.preventDefault();
+        return;
+      }
+      if (e.code === "KeyN" && !e.repeat && this.playMode === "plan") {
+        this.setDiplomacyOpen(!this.diplomacyOpen);
         e.preventDefault();
         return;
       }
@@ -1077,11 +1673,20 @@ export class Game {
     this.canvas.addEventListener("pointerup", this.onPlanPointer);
     this.canvas.addEventListener("pointerleave", this.onPlanPointer);
     this.driveBtn?.addEventListener("click", () => this.setDriving(!this.driving));
+    document.getElementById("sim-pause")?.addEventListener("click", () => {
+      if (this.playMode !== "plan" || !this.playing) return;
+      this.setPaused(!this.paused);
+      this.canvas.focus();
+    });
     this.aerialBtn?.addEventListener("click", () => this.snapView(TOWN_VIEWS[0]));
     document.getElementById("hud")?.addEventListener("click", (e) => {
       const tab = (e.target as HTMLElement | null)?.closest("[data-panel]") as HTMLElement | null;
       if (tab?.dataset.panel === "map") this.setMapOpen(!this.mapOpen);
       if (tab?.dataset.panel === "layers") this.setLayersOpen(!this.layersOpen);
+      if (tab?.dataset.panel === "people") this.setPeopleOpen(!this.peopleOpen);
+      if (tab?.dataset.panel === "defence") this.setDefenceOpen(!this.defenceOpen);
+      if (tab?.dataset.panel === "offence") this.setOffenceOpen(!this.offenceOpen);
+      if (tab?.dataset.panel === "diplomacy") this.setDiplomacyOpen(!this.diplomacyOpen);
     });
     document.getElementById("dock-map")?.addEventListener("click", (e) => {
       if ((e.target as HTMLElement | null)?.closest("[data-close='map']")) this.setMapOpen(false);
@@ -1089,11 +1694,28 @@ export class Game {
     document.getElementById("dock-layers")?.addEventListener("click", (e) => {
       if ((e.target as HTMLElement | null)?.closest("[data-close='layers']")) this.setLayersOpen(false);
     });
+    document.getElementById("dock-people")?.addEventListener("click", (e) => {
+      if ((e.target as HTMLElement | null)?.closest("[data-close='people']")) this.setPeopleOpen(false);
+    });
+    document.getElementById("dock-defence")?.addEventListener("click", (e) => {
+      if ((e.target as HTMLElement | null)?.closest("[data-close='defence']")) this.setDefenceOpen(false);
+    });
+    document.getElementById("dock-offence")?.addEventListener("click", (e) => {
+      if ((e.target as HTMLElement | null)?.closest("[data-close='offence']")) this.setOffenceOpen(false);
+    });
+    document.getElementById("dock-diplomacy")?.addEventListener("click", (e) => {
+      if ((e.target as HTMLElement | null)?.closest("[data-close='diplomacy']")) this.setDiplomacyOpen(false);
+    });
     this.bindViews();
     this.bindCamPad();
     this.bindDrivePad();
     this.bindTitle();
     this.bindSources();
+    this.inbox.bind();
+    this.inbox.onGo = (viewId) => {
+      const view = this.playViews().find((v) => v.id === viewId) ?? TOWN_VIEWS.find((v) => v.id === viewId);
+      if (view) this.snapView(view);
+    };
   }
 
   private bindDrivePad() {
@@ -1262,27 +1884,42 @@ export class Game {
     this.compassRose.style.setProperty("--heading", `${deg}deg`);
   }
 
+  private playViews(): TownView[] {
+    if (this.playMode !== "plan") return TOWN_VIEWS;
+    return TOWN_VIEWS.filter((v) => v.aerial || inPortsea(v.lat, v.lon));
+  }
+
   private bindViews() {
     const select = this.viewSelect;
     if (!select) return;
+    this.fillViewSelect();
+    select.addEventListener("change", () => {
+      const view = this.playViews().find((v) => v.id === select.value);
+      if (view) this.snapView(view);
+    });
+  }
+
+  private fillViewSelect() {
+    const select = this.viewSelect;
+    if (!select) return;
+    const views = this.playViews();
     select.replaceChildren();
-    for (const view of TOWN_VIEWS) {
+    for (const view of views) {
       const opt = document.createElement("option");
       opt.value = view.id;
       opt.textContent = view.name;
       select.append(opt);
     }
-    select.value = TOWN_VIEWS[0].id;
-    select.addEventListener("change", () => {
-      const view = TOWN_VIEWS.find((v) => v.id === select.value);
-      if (view) this.snapView(view);
-    });
+    const keep = views.find((v) => v.id === select.value) ?? views[0];
+    if (keep) select.value = keep.id;
   }
 
   private cycleView(step: number) {
-    const n = TOWN_VIEWS.length;
+    const views = this.playViews();
+    const n = views.length;
+    if (n === 0) return;
     this.viewIndex = (this.viewIndex + step + n) % n;
-    this.snapView(TOWN_VIEWS[this.viewIndex]);
+    this.snapView(views[this.viewIndex]);
   }
 
   private snapAerial() {
@@ -1291,15 +1928,17 @@ export class Game {
 
   private snapView(view: TownView) {
     if (this.driving) this.setDriving(false);
-    this.viewIndex = Math.max(0, TOWN_VIEWS.findIndex((v) => v.id === view.id));
+    this.viewIndex = Math.max(0, this.playViews().findIndex((v) => v.id === view.id));
     if (this.viewSelect) this.viewSelect.value = view.id;
     this.aerialBtn?.classList.toggle("is-on", !!view.aerial);
     if (view.aerial) {
-      const { x, y: z } = osmLocal(view.lat, view.lon);
+      const lat = this.playMode === "plan" ? PORTSEA_CENTER_LAT : view.lat;
+      const lon = this.playMode === "plan" ? PORTSEA_CENTER_LON : view.lon;
+      const { x, y: z } = osmLocal(lat, lon);
       const target = new THREE.Vector3(x, 0, z);
       this.mapScene?.localToWorld(target);
       target.y = this.sampleGround(target.x, target.z) ?? 0;
-      const height = view.height || this.aerialHeight;
+      const height = this.playMode === "plan" ? this.aerialHeight : view.height || this.aerialHeight;
       this.controls.target.copy(target);
       this.camera.position.set(target.x, height, target.z + 1);
       this.camera.up.set(0, 1, 0);
@@ -1353,6 +1992,20 @@ export class Game {
   };
 
   private setLookBounds() {
+    if (this.playMode === "plan" && this.mapScene) {
+      const sw = osmLocal(PORTSEA_SOUTH, PORTSEA_WEST);
+      const ne = osmLocal(PORTSEA_NORTH, PORTSEA_EAST);
+      const a = new THREE.Vector3(sw.x, 0, sw.y);
+      const b = new THREE.Vector3(ne.x, 0, ne.y);
+      this.mapScene.localToWorld(a);
+      this.mapScene.localToWorld(b);
+      this.lookBounds.min.set(Math.min(a.x, b.x), -1e6, Math.min(a.z, b.z));
+      this.lookBounds.max.set(Math.max(a.x, b.x), 1e6, Math.max(a.z, b.z));
+      this.mapSpanX = this.lookBounds.max.x - this.lookBounds.min.x;
+      this.mapSpanZ = this.lookBounds.max.z - this.lookBounds.min.z;
+      this.lookReady = true;
+      return;
+    }
     const terrain = this.layerMeshes.get("terrain");
     if (terrain) this.lookBounds.setFromObject(terrain);
     else if (this.mapScene) this.lookBounds.setFromObject(this.mapScene);
@@ -1364,6 +2017,27 @@ export class Game {
     this.lookBounds.min.z -= spanZ * 0.06;
     this.lookBounds.max.z += spanZ * 0.06;
     this.lookReady = true;
+  }
+
+  private fitHeight() {
+    if (this.mapSpanX < 1 || this.mapSpanZ < 1) return this.aerialHeight;
+    const vHalf = Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
+    const hHalf = vHalf * Math.max(0.5, this.camera.aspect);
+    return Math.max(this.mapSpanZ * 0.5 / vHalf, this.mapSpanX * 0.5 / hHalf) * 1.12;
+  }
+
+  private clearMapClip() {
+    this.renderer.localClippingEnabled = false;
+    this.mapRoot.traverse((o) => {
+      const obj = o as THREE.Mesh & { isLine?: boolean };
+      if (!obj.isMesh && !obj.isLine) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        if (!mat) continue;
+        mat.clippingPlanes = [];
+        mat.clipShadows = false;
+      }
+    });
   }
 
   private applyZoomLimit() {
@@ -1586,6 +2260,7 @@ export class Game {
     if (this.powerKit) this.powerKit.visible = showPower;
     for (const extra of this.powerDecor) extra.visible = showPower;
     if (this.trains) this.trains.group.visible = showTrains;
+    this.militia?.setVisible((this.filters.militia || this.battling) && this.playMode === "plan");
     if (this.furnitureKit) this.furnitureKit.visible = !strip;
     if (this.barrierKit) this.barrierKit.visible = !strip;
     this.updateSun();
@@ -1740,6 +2415,35 @@ export class Game {
         name: "© OpenCelliD",
         after: "(OGL / CC-BY-SA)",
       });
+    } else if (overlay === "defence") {
+      bits.push({
+        label: "militia ground",
+        href: "https://www.openstreetmap.org/copyright",
+        name: "© OpenStreetMap",
+        after: "contributors",
+      });
+    } else if (overlay === "morale") {
+      bits.push({
+        label: "population",
+        href: "https://www.nomisweb.co.uk/datasets/c2021ts006",
+        name: "© ONS",
+      });
+      bits.push({ label: "crime", href: "https://data.police.uk/", name: "© police.uk" });
+      bits.push({
+        label: "deprivation",
+        href: "https://www.gov.uk/government/statistics/english-indices-of-deprivation-2025",
+        name: "© MHCLG",
+      });
+      bits.push({
+        label: "air",
+        href: "https://uk-air.defra.gov.uk/data/pcm-data",
+        name: "© Defra UK-AIR",
+      });
+      bits.push({
+        label: "flood",
+        href: "https://www.data.gov.uk/dataset/bad1991f-6ac9-41aa-b0fd-26b7266f511d/risk-of-flooding-from-rivers-and-sea",
+        name: "© Environment Agency",
+      });
     }
     el.textContent = bits
       .map((bit) => `${bit.label} ${bit.name}${bit.after ? ` ${bit.after}` : ""}`)
@@ -1760,6 +2464,13 @@ export class Game {
     if (overlay === "broadband") used.add("broadband");
     if (overlay === "speeds") used.add("speeds");
     if (overlay === "masts") used.add("masts");
+    if (overlay === "morale") {
+      used.add("density");
+      used.add("crime");
+      used.add("imd");
+      used.add("pollution-air");
+      used.add("flood");
+    }
     for (const row of document.querySelectorAll<HTMLElement>("[data-source]")) {
       row.classList.toggle("is-used", used.has(row.dataset.source as SourceUse));
     }
@@ -1775,42 +2486,185 @@ export class Game {
       builder.onChange = () => {
         this.syncPlanControls();
         this.applyFilters();
+        this.refreshCensus();
+        this.syncStatusBar();
       };
       await builder.load();
       this.builder = builder;
-      if (this.layersOpen) this.setPlanning(true);
+      this.placeMilitia();
+      this.refreshCensus();
+      this.syncStatusBar();
+      if (this.layersOpen || this.peopleOpen || this.defenceOpen) this.setPlanning(true);
     } catch (err) {
       console.warn("Planning office failed to load:", err);
+    }
+  }
+
+  private placeMilitia() {
+    if (!this.mapScene || !this.builder) return;
+    try {
+      const force = new MilitiaForce();
+      force.load(
+        this.mapScene,
+        this.builder,
+        this.harbour,
+        (x, z) => this.sampleGround(x, z),
+      );
+      this.militia = force;
+      this.simMilitia = Math.max(0, force.count - this.outCount());
+      force.setVisible(this.filters.militia && this.playMode === "plan");
+      this.defence.sync();
+    } catch (err) {
+      console.warn("Militia failed to load:", err);
     }
   }
 
   private syncHudChrome() {
     const mapDock = document.getElementById("dock-map");
     const layerDock = document.getElementById("dock-layers");
+    const peopleDock = document.getElementById("dock-people");
+    const defenceDock = document.getElementById("dock-defence");
+    const offenceDock = document.getElementById("dock-offence");
+    const diplomacyDock = document.getElementById("dock-diplomacy");
     const mapTab = document.getElementById("tab-map");
     const layerTab = document.getElementById("tab-layers");
+    const peopleTab = document.getElementById("tab-people");
+    const defenceTab = document.getElementById("tab-defence");
+    const offenceTab = document.getElementById("tab-offence");
+    const diplomacyTab = document.getElementById("tab-diplomacy");
     mapDock?.classList.toggle("is-away", !this.mapOpen);
     layerDock?.classList.toggle("is-away", !this.layersOpen);
+    peopleDock?.classList.toggle("is-away", !this.peopleOpen);
+    defenceDock?.classList.toggle("is-away", !this.defenceOpen);
+    offenceDock?.classList.toggle("is-away", !this.offenceOpen);
+    diplomacyDock?.classList.toggle("is-away", !this.diplomacyOpen);
     document.body.classList.toggle("is-map", this.mapOpen);
     document.body.classList.toggle("is-layers", this.layersOpen);
+    document.body.classList.toggle("is-people", this.peopleOpen);
+    document.body.classList.toggle("is-defence", this.defenceOpen);
+    document.body.classList.toggle("is-offence", this.offenceOpen);
+    document.body.classList.toggle("is-diplomacy", this.diplomacyOpen);
     mapTab?.classList.toggle("is-on", this.mapOpen);
     layerTab?.classList.toggle("is-on", this.layersOpen);
+    peopleTab?.classList.toggle("is-on", this.peopleOpen);
+    defenceTab?.classList.toggle("is-on", this.defenceOpen);
+    offenceTab?.classList.toggle("is-on", this.offenceOpen);
+    diplomacyTab?.classList.toggle("is-on", this.diplomacyOpen);
     mapTab?.setAttribute("aria-pressed", String(this.mapOpen));
     layerTab?.setAttribute("aria-pressed", String(this.layersOpen));
+    peopleTab?.setAttribute("aria-pressed", String(this.peopleOpen));
+    defenceTab?.setAttribute("aria-pressed", String(this.defenceOpen));
+    offenceTab?.setAttribute("aria-pressed", String(this.offenceOpen));
+    diplomacyTab?.setAttribute("aria-pressed", String(this.diplomacyOpen));
+  }
+
+  private setPaused(on: boolean) {
+    if (this.playMode !== "plan") on = false;
+    this.paused = on;
+    document.body.classList.toggle("is-paused", on);
+    const btn = document.getElementById("sim-pause");
+    btn?.classList.toggle("is-on", on);
+    btn?.setAttribute("aria-pressed", String(on));
+    const label = document.getElementById("sim-pause-label");
+    if (label) label.textContent = on ? "Paused" : "Run";
   }
 
   private setMapOpen(on: boolean) {
+    if (on && this.battling) return;
     this.mapOpen = on;
+    if (on) {
+      this.peopleOpen = false;
+      this.defenceOpen = false;
+      this.offenceOpen = false;
+      this.diplomacyOpen = false;
+    }
     this.syncHudChrome();
+    this.setPlanning(this.layersOpen || this.peopleOpen || this.defenceOpen);
+    if (!this.defenceOpen && !this.layersOpen && this.builder?.overlay === "defence") {
+      this.builder.setOverlay("none");
+    }
     this.canvas.focus();
   }
 
   private setLayersOpen(on: boolean) {
+    if (on && this.battling) return;
     if (on && this.driving) this.setDriving(false);
     this.layersOpen = on;
     this.syncHudChrome();
-    if (on) this.setPlanning(true);
-    else this.setPlanning(false);
+    this.setPlanning(this.layersOpen || this.peopleOpen || this.defenceOpen);
+    this.canvas.focus();
+  }
+
+  private setPeopleOpen(on: boolean) {
+    if (on && this.battling) return;
+    if (on && this.driving) this.setDriving(false);
+    this.peopleOpen = on;
+    if (on) {
+      this.mapOpen = false;
+      this.defenceOpen = false;
+      this.offenceOpen = false;
+      this.diplomacyOpen = false;
+    }
+    this.syncHudChrome();
+    this.setPlanning(this.layersOpen || this.peopleOpen || this.defenceOpen);
+    this.canvas.focus();
+  }
+
+  private setDefenceOpen(on: boolean) {
+    if (on && this.battling) return;
+    if (on && this.driving) this.setDriving(false);
+    this.defenceOpen = on;
+    if (on) {
+      this.mapOpen = false;
+      this.peopleOpen = false;
+      this.offenceOpen = false;
+      this.diplomacyOpen = false;
+      this.layersOpen = false;
+      this.snapAerial();
+      this.defence.sync();
+    }
+    this.syncHudChrome();
+    this.setPlanning(this.layersOpen || this.peopleOpen || this.defenceOpen);
+    if (on) this.builder?.beginDefenceGround();
+    else if (this.builder?.overlay === "defence") this.builder.setOverlay("none");
+    this.canvas.focus();
+  }
+
+  private setOffenceOpen(on: boolean) {
+    if (on && this.battling) return;
+    if (on && this.driving) this.setDriving(false);
+    this.offenceOpen = on;
+    if (on) {
+      this.mapOpen = false;
+      this.peopleOpen = false;
+      this.defenceOpen = false;
+      this.diplomacyOpen = false;
+      this.defence.sync();
+    }
+    this.syncHudChrome();
+    this.setPlanning(this.layersOpen || this.peopleOpen || this.defenceOpen);
+    if (!this.defenceOpen && !this.layersOpen && this.builder?.overlay === "defence") {
+      this.builder.setOverlay("none");
+    }
+    this.canvas.focus();
+  }
+
+  private setDiplomacyOpen(on: boolean) {
+    if (on && this.battling) return;
+    if (on && this.driving) this.setDriving(false);
+    this.diplomacyOpen = on;
+    if (on) {
+      this.mapOpen = false;
+      this.peopleOpen = false;
+      this.defenceOpen = false;
+      this.offenceOpen = false;
+      this.diplo.sync();
+    }
+    this.syncHudChrome();
+    this.setPlanning(this.layersOpen || this.peopleOpen || this.defenceOpen);
+    if (!this.defenceOpen && !this.layersOpen && this.builder?.overlay === "defence") {
+      this.builder.setOverlay("none");
+    }
     this.canvas.focus();
   }
 
@@ -1829,7 +2683,7 @@ export class Game {
 
   private handlePlanKey(e: KeyboardEvent): boolean {
     const builder = this.builder;
-    if (!builder || e.repeat || this.driving) return false;
+    if (!builder || e.repeat || this.driving || this.battling) return false;
     const tools: Record<string, BuilderTool> = {
       Digit1: "residential",
       Digit2: "commercial",
@@ -1844,6 +2698,11 @@ export class Game {
     };
     const tool = tools[e.code];
     if (tool) {
+      if (tool === "defence" && this.defenceOpen) {
+        this.setPlanning(true);
+        builder.setDefenceTool("defence");
+        return true;
+      }
       if (tool !== "query") this.setLayersOpen(true);
       this.setPlanning(true);
       builder.setTool(tool);
@@ -1877,11 +2736,16 @@ export class Game {
   };
 
   private setDriving(on: boolean) {
+    if (on && this.battling) return;
     if (!this.motor || !this.mapScene) return;
     if (on) {
       this.setPlanning(false);
       this.setMapOpen(false);
       this.setLayersOpen(false);
+      this.setPeopleOpen(false);
+      this.setDefenceOpen(false);
+      this.setOffenceOpen(false);
+      this.setDiplomacyOpen(false);
     } else {
       this.driveHold.clear();
       this.drivePointers.clear();
@@ -2101,6 +2965,16 @@ export class Game {
       });
     } catch (err) {
       console.warn("Harbour traffic failed to load:", err);
+    }
+  }
+
+  private async placeTraffic() {
+    if (!this.mapScene) return;
+    try {
+      this.traffic = new RoadTraffic();
+      await this.traffic.load(this.mapScene, this.layerMeshes.get("roads") ?? null);
+    } catch (err) {
+      console.warn("Road traffic failed to load:", err);
     }
   }
 
@@ -2558,6 +3432,19 @@ export class Game {
         continue;
       }
       this.labelScratch.copy(label.local).applyMatrix4(this.mapScene.matrixWorld);
+      if (this.playMode === "plan" && this.lookReady) {
+        const lx = this.labelScratch.x;
+        const lz = this.labelScratch.z;
+        if (
+          lx < this.lookBounds.min.x ||
+          lx > this.lookBounds.max.x ||
+          lz < this.lookBounds.min.z ||
+          lz > this.lookBounds.max.z
+        ) {
+          label.el.style.display = "none";
+          continue;
+        }
+      }
       const dx = this.labelScratch.x - this.controls.target.x;
       const dz = this.labelScratch.z - this.controls.target.z;
       const dist = Math.hypot(dx, dz);

@@ -294,6 +294,8 @@ export function makeLoopKnife(points: THREE.Vector3[], through: number): THREE.M
   return mesh
 }
 
+type CsgGeo = ConstructorParameters<typeof Brush>[0]
+
 export function subtractWorld(target: THREE.Mesh, knife: THREE.Mesh): THREE.BufferGeometry | null {
   target.updateMatrixWorld(true)
   knife.updateMatrixWorld(true)
@@ -301,7 +303,7 @@ export function subtractWorld(target: THREE.Mesh, knife: THREE.Mesh): THREE.Buff
   const b = brushFrom(knife)
   try {
     const result = evaluator.evaluate(a, b, SUBTRACTION)
-    const geo = result.geometry
+    const geo = result.geometry as unknown as THREE.BufferGeometry
     if (!geo?.getAttribute('position') || geo.getAttribute('position').count < 3) return null
     return geo
   } finally {
@@ -401,7 +403,7 @@ export function splitIslands(geometry: THREE.BufferGeometry): THREE.BufferGeomet
 function brushFrom(mesh: THREE.Mesh): Brush {
   const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()
   geo.applyMatrix4(mesh.matrixWorld)
-  const brush = new Brush(geo)
+  const brush = new Brush(geo as unknown as CsgGeo)
   brush.position.set(0, 0, 0)
   brush.rotation.set(0, 0, 0)
   brush.scale.set(1, 1, 1)

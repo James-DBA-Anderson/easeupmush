@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
+import { telemetryVitePlugin } from "../../scripts/telemetry-vite.mjs";
 import type { JimJob, JimKnowledge } from "./src/knowledge";
 import { clampHistory, clampUserText } from "./src/prompt";
 import { makeAiRunner } from "@easeupmush/shared/ai";
@@ -127,7 +128,7 @@ function chatPlugin(): Plugin {
 
 export default defineConfig({
   base,
-  plugins: [chatPlugin()],
+  plugins: [chatPlugin(), telemetryVitePlugin()],
   resolve: {
     alias: {
       "@easeupmush/shared": resolve(root, "../../shared"),

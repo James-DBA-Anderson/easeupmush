@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
+import { telemetryVitePlugin } from "../../scripts/telemetry-vite.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 
@@ -57,7 +58,7 @@ function levelSavePlugin(): Plugin {
 
 export default defineConfig({
   base,
-  plugins: [levelSavePlugin()],
+  plugins: [levelSavePlugin(), telemetryVitePlugin()],
   resolve: {
     alias: {
       "@easeupmush/shared/dialogue": resolve(root, "../../shared/dialogue.ts"),

@@ -587,6 +587,24 @@ body {
   text-decoration: underline;
 }
 
+.about__privacy-status {
+  color: var(--chalk);
+  font-weight: 600;
+}
+
+.about__privacy-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+.about__privacy-controls .btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+  transform: none;
+}
+
 .about__actions {
   margin-top: 0.5rem;
   padding-top: 1.5rem;

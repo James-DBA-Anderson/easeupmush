@@ -1,4 +1,11 @@
 import Phaser from "phaser";
+import {
+  initTelemetry,
+  mountConsentBanner,
+  startReplay,
+  track,
+  watchCanvasContextLost,
+} from "@easeupmush/shared/telemetry";
 import { gameConfig } from "./game/config";
 import {
   isMobilePlay,
@@ -69,9 +76,17 @@ if (isMobilePlay()) {
   window.addEventListener("resize", syncPadVisibility);
 }
 
+initTelemetry("pompey-punch-up", { canvas: true });
+mountConsentBanner();
+
 mountPauseButton();
 
 const game = new Phaser.Game({ ...gameConfig, parent });
+game.events.once(Phaser.Core.Events.READY, () => {
+  track("game_loaded");
+  startReplay();
+  watchCanvasContextLost(game.canvas);
+});
 
 /** Keep scale sizing in sync when the mobile URL bar shows / hides. */
 function refreshMobileScale(): void {
