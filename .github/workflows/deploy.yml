@@ -55,15 +55,20 @@ jobs:
         env:
           VITE_POSTHOG_KEY: ${{ vars.VITE_POSTHOG_KEY || secrets.VITE_POSTHOG_KEY }}
           VITE_POSTHOG_HOST: /ingest
-          POSTHOG_SOURCEMAPS: ${{ secrets.POSTHOG_API_KEY != '' && (vars.POSTHOG_PROJECT_ID != '' || secrets.POSTHOG_PROJECT_ID != '') && '1' || '0' }}
+          POSTHOG_SOURCEMAPS: "1"
 
       - name: Upload PostHog source maps
-        if: ${{ secrets.POSTHOG_API_KEY != '' && (vars.POSTHOG_PROJECT_ID != '' || secrets.POSTHOG_PROJECT_ID != '') }}
-        run: npx --yes -p @posthog/cli posthog-cli sourcemap process --directory ./dist --release-name easeupmush --release-version "${{ github.sha }}" --delete-after
         env:
           POSTHOG_CLI_HOST: https://eu.posthog.com
           POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
           POSTHOG_CLI_PROJECT_ID: ${{ vars.POSTHOG_PROJECT_ID || secrets.POSTHOG_PROJECT_ID }}
+        run: |
+          if [ -n "$POSTHOG_CLI_API_KEY" ] && [ -n "$POSTHOG_CLI_PROJECT_ID" ]; then
+            npx --yes -p @posthog/cli posthog-cli sourcemap process --directory ./dist --release-name easeupmush --release-version "${{ github.sha }}" --delete-after
+          else
+            echo "Skipping source map upload (POSTHOG_API_KEY / POSTHOG_PROJECT_ID not set); removing .map files."
+            find ./dist -type f -name '*.map' -delete
+          fi
 
       # cf refuses to run at an npm workspace root, so deploy from deploy/,
       # which has its own install and points its assets at ../dist.
