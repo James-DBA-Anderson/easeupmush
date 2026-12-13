@@ -10,7 +10,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@easeupmush/phraseology": "*"
+    "@easeupmush/phraseology": "*",
+    "posthog-js": "^1.458.10"
   },
   "devDependencies": {
     "typescript": "^5.8.2",
